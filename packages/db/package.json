@@ -1,0 +1,29 @@
+{
+  "name": "@jostrix/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && prisma generate",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src prisma/seed.ts prisma/bootstrap.ts --ext .ts",
+    "prisma:generate": "node ../../scripts/prisma-local.mjs generate",
+    "prisma:bootstrap": "node --env-file=../../.env --import tsx prisma/bootstrap.ts",
+    "prisma:migrate": "node ../../scripts/prisma-local.mjs migrate dev",
+    "prisma:migrate:deploy": "node ../../scripts/prisma-local.mjs migrate deploy",
+    "prisma:push": "node ../../scripts/prisma-local.mjs db push",
+    "prisma:seed": "node --env-file=../../.env --import tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.4.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "prisma": "^6.4.1"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  }
+}

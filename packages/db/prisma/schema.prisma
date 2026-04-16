@@ -1,0 +1,454 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  DEVELOPER
+  BILLING_VIEWER
+}
+
+enum DatabaseStatus {
+  PROVISIONING
+  READY
+  FAILED
+  DELETING
+  PAUSED
+}
+
+enum DatabaseEngine {
+  REDIS
+  VALKEY
+}
+
+enum CredentialType {
+  REDIS_PASSWORD
+  REST_TOKEN
+}
+
+enum ProvisioningProvider {
+  DOCKER
+  MOCK
+}
+
+enum ProvisioningTaskType {
+  CREATE_DATABASE
+  DELETE_DATABASE
+  ROTATE_CREDENTIALS
+  SNAPSHOT
+  PAUSE_DATABASE
+  RESUME_DATABASE
+}
+
+enum ProvisioningTaskStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+}
+
+enum AllowlistTargetType {
+  ORGANIZATION
+  DATABASE
+}
+
+model User {
+  id                 String               @id @default(cuid())
+  supabaseAuthUserId String?              @unique
+  email              String               @unique
+  emailNormalized    String               @unique
+  name               String
+  passwordHash       String?
+  emailVerifiedAt    DateTime?
+  lastLoginAt        DateTime?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  memberships        Membership[]
+  sessions           Session[]
+  apiKeys            APIKey[]
+  auditLogs          AuditLog[]
+  verificationToken  VerificationToken?
+  passwordReset      PasswordResetToken?
+}
+
+model Organization {
+  id               String             @id @default(cuid())
+  slug             String             @unique
+  name             String
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  memberships      Membership[]
+  projects         Project[]
+  billingAccount   BillingAccount?
+  apiKeys          APIKey[]
+  auditLogs        AuditLog[]
+  databases        Database[]
+  allowlistEntries IPAllowlistEntry[]
+}
+
+model Membership {
+  id             String         @id @default(cuid())
+  userId         String
+  organizationId String
+  role           MembershipRole
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+model RoleDefinition {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  label       String
+  description String
+  permissions RolePermission[]
+}
+
+model PermissionDefinition {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  label       String
+  description String
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  id           String               @id @default(cuid())
+  roleId       String
+  permissionId String
+  role         RoleDefinition       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   PermissionDefinition @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model Project {
+  id             String        @id @default(cuid())
+  organizationId String
+  slug           String
+  name           String
+  description    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  environments   Environment[]
+  databases      Database[]
+
+  @@unique([organizationId, slug])
+}
+
+model Environment {
+  id         String     @id @default(cuid())
+  projectId  String
+  slug       String
+  name       String
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  databases  Database[]
+
+  @@unique([projectId, slug])
+}
+
+model DatabaseRegion {
+  id         String     @id @default(cuid())
+  code       String     @unique
+  name       String
+  provider   String
+  city       String
+  country    String
+  createdAt  DateTime   @default(now())
+  hosts      DeploymentHost[]
+  databases  Database[]
+}
+
+model DeploymentHost {
+  id             String              @id @default(cuid())
+  regionId       String
+  name           String
+  hostname       String
+  privateAddress String?
+  publicAddress  String?
+  provider       ProvisioningProvider
+  capacityCpu    Int
+  capacityMb     Int
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  region         DatabaseRegion      @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  databases      Database[]
+}
+
+model Database {
+  id                   String                @id @default(cuid())
+  organizationId       String
+  projectId            String
+  environmentId        String?
+  regionId             String
+  hostId               String?
+  planKey              String
+  name                 String
+  slug                 String
+  engine               DatabaseEngine
+  status               DatabaseStatus        @default(PROVISIONING)
+  provider             ProvisioningProvider
+  endpointHost         String?
+  endpointPort         Int?
+  internalHost         String?
+  internalPort         Int?
+  restPathToken        String                @default(cuid())
+  commandCountMonth    Int                   @default(0)
+  bandwidthUsageMb     Float                 @default(0)
+  storageUsageMb       Float                 @default(0)
+  p95LatencyMs         Float                 @default(0)
+  p99LatencyMs         Float                 @default(0)
+  lastProvisionedAt    DateTime?
+  lastMeteredAt        DateTime?
+  deletedAt            DateTime?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  organization         Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project              Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  environment          Environment?          @relation(fields: [environmentId], references: [id], onDelete: SetNull)
+  region               DatabaseRegion        @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  host                 DeploymentHost?       @relation(fields: [hostId], references: [id], onDelete: SetNull)
+  credentials          DatabaseCredential[]
+  usageEvents          UsageEvent[]
+  usageRollups         UsageRollup[]
+  tasks                ProvisioningTask[]
+  snapshots            BackupSnapshot[]
+  allowlistEntries     IPAllowlistEntry[]
+  auditLogs            AuditLog[]
+
+  @@unique([projectId, slug])
+}
+
+model DatabaseCredential {
+  id                String         @id @default(cuid())
+  databaseId        String
+  type              CredentialType
+  label             String
+  tokenPrefix       String?
+  tokenHash         String?
+  secretCiphertext  String?
+  lastFour          String?
+  lastRevealedAt    DateTime?
+  createdAt         DateTime       @default(now())
+  rotatedAt         DateTime       @default(now())
+  revokedAt         DateTime?
+  database          Database       @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+
+  @@index([databaseId, type])
+}
+
+model APIKey {
+  id             String        @id @default(cuid())
+  organizationId String
+  userId         String
+  name           String
+  prefix         String
+  secretHash     String
+  scopes         String[]
+  lastUsedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  revokedAt      DateTime?
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, revokedAt])
+}
+
+model UsageEvent {
+  id             String        @id @default(cuid())
+  databaseId     String
+  command        String
+  statusCode     Int
+  bytesIn        Int
+  bytesOut       Int
+  durationMs     Float
+  occurredAt     DateTime      @default(now())
+  database       Database      @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+
+  @@index([databaseId, occurredAt])
+}
+
+model UsageRollup {
+  id             String        @id @default(cuid())
+  databaseId     String
+  bucketStart    DateTime
+  bucketSize     String
+  commands       Int
+  bandwidthMb    Float
+  storageMb      Float
+  avgLatencyMs   Float
+  p95LatencyMs   Float
+  p99LatencyMs   Float
+  database       Database      @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+
+  @@unique([databaseId, bucketStart, bucketSize])
+}
+
+model BillingAccount {
+  id                    String             @id @default(cuid())
+  organizationId        String             @unique
+  planKey               String
+  stripeCustomerId      String?            @unique
+  stripeSubscriptionId  String?            @unique
+  billingEmail          String?
+  trialEndsAt           DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  organization          Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoices              Invoice[]
+}
+
+model SubscriptionPlan {
+  id                 String    @id @default(cuid())
+  key                String    @unique
+  name               String
+  description        String
+  monthlyPriceUsd    Float
+  storageMb          Int
+  monthlyCommands    Int
+  monthlyBandwidthMb Int
+  maxDatabases       Int
+  restRps            Int
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
+model Invoice {
+  id               String         @id @default(cuid())
+  billingAccountId String
+  status           InvoiceStatus  @default(DRAFT)
+  currency         String         @default("USD")
+  subtotalUsd      Float
+  taxUsd           Float          @default(0)
+  totalUsd         Float
+  periodStart      DateTime
+  periodEnd        DateTime
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  billingAccount   BillingAccount @relation(fields: [billingAccountId], references: [id], onDelete: Cascade)
+  lineItems        InvoiceLineItem[]
+}
+
+model InvoiceLineItem {
+  id          String   @id @default(cuid())
+  invoiceId   String
+  description String
+  amountUsd   Float
+  quantity    Int      @default(1)
+  createdAt   DateTime @default(now())
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  organizationId String
+  databaseId     String?
+  actorUserId    String?
+  action         String
+  targetType     String
+  targetId       String
+  metadata       Json?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime      @default(now())
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  database       Database?     @relation(fields: [databaseId], references: [id], onDelete: SetNull)
+  actorUser      User?         @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+}
+
+model ProvisioningTask {
+  id             String                 @id @default(cuid())
+  databaseId     String
+  hostId         String?
+  type           ProvisioningTaskType
+  status         ProvisioningTaskStatus @default(QUEUED)
+  input          Json
+  output         Json?
+  errorMessage   String?
+  attempts       Int                    @default(0)
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  database       Database               @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+
+  @@index([databaseId, status])
+}
+
+model BackupSnapshot {
+  id             String        @id @default(cuid())
+  databaseId     String
+  label          String
+  storagePath    String
+  sizeBytes      Int
+  createdAt      DateTime      @default(now())
+  database       Database      @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+}
+
+model IPAllowlistEntry {
+  id             String              @id @default(cuid())
+  organizationId String?
+  databaseId     String?
+  targetType     AllowlistTargetType
+  cidr           String
+  description    String?
+  createdAt      DateTime            @default(now())
+  organization   Organization?       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  database       Database?           @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+}
+
+model Session {
+  id          String    @id @default(cuid())
+  userId      String
+  tokenHash   String    @unique
+  csrfToken   String
+  ipAddress   String?
+  userAgent   String?
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+}
+
+model VerificationToken {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PasswordResetToken {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

@@ -1,0 +1,14 @@
+{
+  "extends": "../../packages/tsconfig/node.json",
+  "compilerOptions": {
+    "composite": false,
+    "rootDir": "../..",
+    "outDir": "dist",
+    "baseUrl": ".",
+    "paths": {
+      "@jostrix/config": ["../../packages/config/src/index.ts"],
+      "@jostrix/runtime": ["../../packages/runtime/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

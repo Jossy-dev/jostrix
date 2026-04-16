@@ -1,0 +1,71 @@
+services:
+  - type: web
+    name: jostrix-control-api
+    runtime: node
+    rootDir: .
+    buildCommand: npm install && npm run build --workspace @jostrix/control-api
+    startCommand: npm run start --workspace @jostrix/control-api
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CONTROL_API_URL
+        sync: false
+      - key: CONTROL_API_LISTEN_HOST
+        value: 0.0.0.0
+      - key: PORT
+        sync: false
+      - key: WEB_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: QUEUE_REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: COOKIE_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: INTERNAL_API_TOKEN
+        sync: false
+      - key: RUNTIME_AGENT_URL
+        sync: false
+      - key: RUNTIME_AGENT_TOKEN
+        sync: false
+      - key: PROVISIONING_PROVIDER
+        value: agent
+
+  - type: worker
+    name: jostrix-control-worker
+    runtime: node
+    rootDir: .
+    buildCommand: npm install && npm run build --workspace @jostrix/control-worker
+    startCommand: npm run start --workspace @jostrix/control-worker
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: WEB_URL
+        sync: false
+      - key: CONTROL_API_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: QUEUE_REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: COOKIE_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: INTERNAL_API_TOKEN
+        sync: false
+      - key: RUNTIME_AGENT_URL
+        sync: false
+      - key: RUNTIME_AGENT_TOKEN
+        sync: false
+      - key: PROVISIONING_PROVIDER
+        value: agent

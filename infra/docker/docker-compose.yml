@@ -1,0 +1,9 @@
+services:
+  postgres:
+    extends:
+      file: ../../docker-compose.yml
+      service: postgres
+  queue-redis:
+    extends:
+      file: ../../docker-compose.yml
+      service: queue-redis
