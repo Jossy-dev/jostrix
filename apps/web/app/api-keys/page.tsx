@@ -4,8 +4,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState } from '@jostrix/ui';
 import { CreateApiKeyForm } from '@/components/dashboard/create-api-key-form';
 import { apiRequest } from '@/lib/api';
-import { useApiKeys } from '@/lib/queries';
-import { formatDate } from '@/lib/utils';
+import { useApiKeys } from '../../lib/queries';
+import { formatDate } from '../../lib/utils';
 import { toast } from 'sonner';
 
 export default function ApiKeysPage() {
