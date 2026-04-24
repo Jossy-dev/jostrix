@@ -1,6 +1,6 @@
 import { defaultLaunchRegion, planCatalog, rolePermissions } from '@jostrix/config';
 import { prisma } from './client.js';
-import { PrismaClient, ProvisioningProvider } from './generated/client/index.js';
+import { PrismaClient, ProvisioningProvider } from '#generated-client';
 
 export interface ControlPlaneBootstrapState {
   ready: boolean;

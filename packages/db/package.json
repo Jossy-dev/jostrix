@@ -5,6 +5,12 @@
   "type": "module",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
+  "imports": {
+    "#generated-client": {
+      "types": "./generated/client/index.d.ts",
+      "import": "./generated/client/index.js"
+    }
+  },
   "scripts": {
     "build": "prisma generate && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -27,5 +33,9 @@
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
-  }
+  },
+  "files": [
+    "dist",
+    "generated"
+  ]
 }

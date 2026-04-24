@@ -1,4 +1,4 @@
-import { PrismaClient, ProvisioningProvider } from '../src/generated/client/index.js';
+import { PrismaClient, ProvisioningProvider } from '../generated/client/index.js';
 import { defaultLaunchRegion, planCatalog, rolePermissions } from '@jostrix/config';
 
 const prisma = new PrismaClient();

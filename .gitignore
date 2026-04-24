@@ -13,6 +13,7 @@ tmp
 data
 .DS_Store
 packages/db/src/generated
+packages/db/generated
 apps/web/.next
 apps/web/out
 .cache/
