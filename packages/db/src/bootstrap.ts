@@ -42,19 +42,17 @@ async function upsertPermissions(client: PrismaClient) {
 }
 
 async function upsertRoles(client: PrismaClient, permissionIds: Map<string, string>) {
-  for (const [roleKey, permissions] of Object.entries(rolePermissions) as Array<
-    [keyof typeof rolePermissions, string[]]
-  >) {
+  for (const [roleKey, permissions] of Object.entries(rolePermissions) as Array<[string, string[]]>) {
     const roleKeyString = String(roleKey);
 
     const role = await client.roleDefinition.upsert({
-      where: { key: roleKey },
+      where: { key: roleKeyString },
       update: {
         label: roleKeyString.replace('_', ' '),
         description: `Built-in ${roleKeyString} role`,
       },
       create: {
-        key: roleKey,
+        key: roleKeyString,
         label: roleKeyString.replace('_', ' '),
         description: `Built-in ${roleKeyString} role`,
       },
