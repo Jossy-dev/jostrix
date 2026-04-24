@@ -11,5 +11,6 @@
       "@jostrix/runtime": ["../../packages/runtime/src/index.ts"]
     }
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["**/*.test.ts", "**/*.test.tsx"]
 }

@@ -5,5 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/generated/client/* *.*"]
+  "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"]
 }
