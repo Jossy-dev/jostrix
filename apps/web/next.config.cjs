@@ -1,8 +1,13 @@
-const path = require('path')
+import path from 'path'
 
-module.exports = {
+const nextConfig = {
+  experimental: {
+    externalDir: true,
+  },
   webpack: (config) => {
-    config.resolve.alias['@'] = path.resolve(__dirname)
+    config.resolve.alias['@'] = path.resolve('./')
     return config
-  }
+  },
 }
+
+export default nextConfig
