@@ -1,5 +1,5 @@
-import { GlobalPageLoader } from '@/components/marketing/landing-loading';
+import { AppShellLoadingState } from '@/components/dashboard/state-patterns';
 
-export default function Loading() {
-  return <GlobalPageLoader />;
+export default function DashboardLoading() {
+  return <AppShellLoadingState />;
 }
