@@ -1,14 +1,19 @@
 {
   "extends": "../tsconfig/node.json",
   "compilerOptions": {
+    "composite": true,
     "rootDir": ".",
     "outDir": "dist",
     "baseUrl": ".",
     "paths": {
-      "@jostrix/config": ["../config/dist"],
-      "@jostrix/types": ["../types/dist"]
+      "@jostrix/config": ["../config/src/index.ts"],
+      "@jostrix/types": ["../types/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"]
+  "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"],
+  "references": [
+    { "path": "../config" },
+    { "path": "../types" }
+  ]
 }
