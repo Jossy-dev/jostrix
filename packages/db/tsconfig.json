@@ -2,13 +2,8 @@
   "extends": "../tsconfig/node.json",
   "compilerOptions": {
     "rootDir": ".",
-    "outDir": "dist",
-    "baseUrl": ".",
-    "paths": {
-      "@jostrix/config": ["../config/src/index.ts"]
-    }
+    "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"],
-  "references": [{ "path": "../config" }]
+  "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"]
 }
