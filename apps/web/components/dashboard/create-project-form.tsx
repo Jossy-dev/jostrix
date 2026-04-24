@@ -34,6 +34,9 @@ interface CreateDatabaseResponse {
     redisPassword: string;
     restToken: string;
     connectionString: string;
+    redissConnectionString?: string | null;
+    redisConnectionString?: string | null;
+    restUrl: string;
   };
 }
 
@@ -163,6 +166,9 @@ export function CreateProjectForm({ compact = false }: { compact?: boolean }) {
           name: databaseResult.value.database.name,
           status: databaseResult.value.database.status,
           connectionString: databaseResult.value.credentials.connectionString,
+          redissConnectionString: databaseResult.value.credentials.redissConnectionString ?? null,
+          redisConnectionString: databaseResult.value.credentials.redisConnectionString ?? null,
+          restUrl: databaseResult.value.credentials.restUrl,
           redisPassword: databaseResult.value.credentials.redisPassword,
           restToken: databaseResult.value.credentials.restToken,
         };
@@ -186,7 +192,7 @@ export function CreateProjectForm({ compact = false }: { compact?: boolean }) {
       ]);
 
       if (databaseResult.status === 'fulfilled' && apiKeyResult.status === 'fulfilled') {
-        toast.success('Project created. Your Redis connection details are ready.');
+        toast.success('Project created. Your project access details are ready.');
       } else if (databaseResult.status === 'fulfilled') {
         toast.error('Project created. Redis is ready, but the default API key could not be issued.');
       } else if (apiKeyResult.status === 'fulfilled') {
@@ -389,10 +395,10 @@ export function CreateProjectForm({ compact = false }: { compact?: boolean }) {
                 <div className="rounded-[28px] border border-white/10 bg-[#0c141d] p-5">
                   <div className="text-lg font-semibold text-white">Runtime</div>
                   <div className="mt-2 text-sm leading-6 text-slate-400">
-                    Redis-compatible access with both standard connection strings and JoStrix REST endpoints.
+                    Redis-compatible runtime with REST access and private container networking from day one.
                   </div>
                   <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                    <RuntimeBadge label="Redis" />
+                    <RuntimeBadge label="Private runtime" />
                     <RuntimeBadge label="REST access" />
                   </div>
                 </div>
@@ -433,7 +439,8 @@ export function CreateProjectForm({ compact = false }: { compact?: boolean }) {
                 {[
                   'API key',
                   'Secret key',
-                  'Redis connection string',
+                  'REST endpoint',
+                  'Runtime password',
                   'REST token',
                 ].map((item) => (
                   <div key={item} className="rounded-[22px] border border-white/10 bg-[#0c141d] px-4 py-3 text-sm text-slate-300">

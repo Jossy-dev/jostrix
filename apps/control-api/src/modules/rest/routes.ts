@@ -1,17 +1,32 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { planCatalog, validateRedisCommand } from '@jostrix/config';
-import { prisma } from '@jostrix/db';
+import { decryptSecret, prisma } from '@jostrix/db';
 import { queueNames, sha256 } from '@jostrix/runtime';
 import { env } from '../../env.js';
 import { meteringQueue } from '../../lib/queue.js';
-import { getDatabaseRedisClient } from '../../lib/redis-client.js';
+import { runtimeProvider } from '../../lib/runtime-provider.js';
 
 const argsSchema = z.object({
   args: z.array(z.string()).max(99).default([]),
 });
 
 export const restRoutes: FastifyPluginAsync = async (app) => {
+  function runtimeCommandInput(
+    database: { id: string; internalHost: string | null },
+    password: string,
+    command: string,
+    args: string[],
+  ) {
+    return {
+      databaseId: database.id,
+      password,
+      command,
+      args,
+      ...(database.internalHost ? { containerName: database.internalHost } : {}),
+    };
+  }
+
   app.post('/rest/:databaseId/:command', { schema: { tags: ['rest'], summary: 'Execute a safe Redis command through the REST proxy' } }, async (request, reply) => {
     const params = z
       .object({
@@ -31,11 +46,9 @@ export const restRoutes: FastifyPluginAsync = async (app) => {
       include: {
         credentials: {
           where: {
-            type: 'REST_TOKEN',
             revokedAt: null,
           },
           orderBy: { createdAt: 'desc' },
-          take: 1,
         },
       },
     });
@@ -47,7 +60,10 @@ export const restRoutes: FastifyPluginAsync = async (app) => {
     const bearerToken = request.headers.authorization?.startsWith('Bearer ')
       ? request.headers.authorization.slice('Bearer '.length)
       : null;
-    const restCredential = database.credentials[0];
+    const restCredential = database.credentials.find((item) => item.type === 'REST_TOKEN');
+    const redisCredential = database.credentials.find(
+      (item) => item.type === 'REDIS_PASSWORD' && item.secretCiphertext,
+    );
 
     const actor = request.auth;
     const restTokenMatches =
@@ -64,10 +80,27 @@ export const restRoutes: FastifyPluginAsync = async (app) => {
       throw app.httpErrors.paymentRequired('This database has exhausted its monthly command quota.');
     }
 
-    const client = await getDatabaseRedisClient(database.id);
-    const startedAt = performance.now();
-    const result = await client.call(validation.command.toUpperCase(), ...body.args);
-    const durationMs = performance.now() - startedAt;
+    if (!redisCredential?.secretCiphertext) {
+      throw app.httpErrors.conflict('Database credential is missing.');
+    }
+
+    const password = decryptSecret(redisCredential.secretCiphertext, env.ENCRYPTION_KEY);
+    let execution;
+
+    try {
+      execution = await runtimeProvider.executeCommand(
+        runtimeCommandInput(database, password, validation.command, body.args),
+      );
+    } catch (error) {
+      throw app.httpErrors.badGateway(
+        error instanceof Error
+          ? `Runtime command failed: ${error.message}`
+          : 'Runtime command failed.',
+      );
+    }
+
+    const result = execution.result;
+    const durationMs = execution.durationMs;
     const bytesIn = Buffer.byteLength(JSON.stringify(body.args));
     const bytesOut = Buffer.byteLength(JSON.stringify(result));
     const occurredAt = new Date();

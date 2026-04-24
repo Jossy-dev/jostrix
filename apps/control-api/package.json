@@ -7,6 +7,7 @@
   "types": "dist/apps/control-api/src/server.d.ts",
   "scripts": {
     "dev": "node --watch --import tsx src/server.ts",
+    "prestart": "node ../../scripts/preflight-production.mjs --service control-api",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/apps/control-api/src/server.js",
     "lint": "eslint src --ext .ts",
@@ -29,7 +30,6 @@
     "bullmq": "^5.41.4",
     "fastify": "^5.2.1",
     "fastify-plugin": "^5.0.1",
-    "ioredis": "^5.4.2",
     "pino": "^9.6.0",
     "pino-pretty": "^13.0.0",
     "stripe": "^17.7.0",

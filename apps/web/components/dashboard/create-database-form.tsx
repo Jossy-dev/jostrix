@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { defaultLaunchRegion } from '@jostrix/config';
-import { ArrowRight, ChevronRight, Copy, MapPinned, Server } from 'lucide-react';
+import { ArrowRight, ChevronRight, MapPinned, Server } from 'lucide-react';
 import { Badge, Button, Card, CardContent, Input, cn } from '@jostrix/ui';
 import { MotionSection, MotionSurface, PresenceSwap } from '@/components/dashboard/motion';
+import { SecureValueField } from '@/components/dashboard/secure-value-field';
 import { StatusBanner } from '@/components/dashboard/state-patterns';
 import { apiRequest } from '@/lib/api';
 import { copyTextToClipboard } from '@/lib/utils';
@@ -58,6 +59,9 @@ interface CreatedDatabaseResponse {
     redisPassword: string;
     restToken: string;
     connectionString: string;
+    redissConnectionString?: string | null;
+    redisConnectionString?: string | null;
+    restUrl: string;
   };
 }
 
@@ -90,25 +94,39 @@ export function CreateDatabaseForm({
 
   const canContinueBasics = Boolean(projectId) && normalizedName.length >= 2;
 
-  const successCards = useMemo(() => {
+  const secureConnectionCards = useMemo(() => {
     if (!created) {
       return [];
     }
 
     return [
+      created.credentials.redissConnectionString
+        ? {
+            label: 'Redis over TLS',
+            value: created.credentials.redissConnectionString,
+            preview: created.credentials.redissConnectionString.replace(/:(?!.*:)[^@]+@/, ':••••••••@'),
+            detail: 'Use this for public Redis client access with TLS.',
+          }
+        : null,
+      created.credentials.redisConnectionString
+        ? {
+            label: 'Private / dev Redis',
+            value: created.credentials.redisConnectionString,
+            preview: created.credentials.redisConnectionString.replace(/:(?!.*:)[^@]+@/, ':••••••••@'),
+            detail: 'Only use this on trusted private networks or local development.',
+          }
+        : null,
       {
         label: 'Redis password',
         value: created.credentials.redisPassword,
+        detail: 'Shown once. Needed for direct Redis client connections.',
       },
       {
         label: 'REST token',
         value: created.credentials.restToken,
+        detail: 'Shown once. Use it as the Bearer token for REST commands.',
       },
-      {
-        label: 'Connection string',
-        value: created.credentials.connectionString,
-      },
-    ];
+    ].filter((item): item is NonNullable<typeof item> => Boolean(item));
   }, [created]);
 
   async function handleSubmit() {
@@ -160,8 +178,8 @@ export function CreateDatabaseForm({
               <div>
                 <div className="text-2xl font-semibold text-white">Create a managed database with a guided flow.</div>
                 <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-400">
-                  Pick a project, choose the runtime profile, review the launch summary, and copy fresh
-                  credentials the moment the request is accepted.
+                  Pick a project, choose the runtime profile, and copy fresh access details the moment the
+                  request is accepted.
                 </p>
               </div>
             </div>
@@ -227,22 +245,33 @@ export function CreateDatabaseForm({
                 }
               />
 
-              <div className="grid gap-4 md:grid-cols-3">
-                {successCards.map((item) => (
-                  <div key={item.label} className="rounded-[28px] border border-white/10 bg-[#101925] p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="text-xs uppercase tracking-[0.18em] text-slate-500">{item.label}</div>
-                        <div className="mt-3 break-all font-mono text-sm leading-6 text-slate-100">
-                          {item.value}
-                        </div>
-                      </div>
-                      <Button variant="secondary" size="sm" className="gap-2" onClick={() => void handleCopy(item.label, item.value)}>
-                        <Copy className="h-4 w-4" />
-                        Copy
-                      </Button>
-                    </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-[28px] border border-white/10 bg-[#101925] p-4">
+                  <div className="text-xs uppercase tracking-[0.18em] text-slate-500">REST endpoint</div>
+                  <div className="mt-3 break-all font-mono text-sm leading-6 text-slate-100">
+                    {created.credentials.restUrl}
                   </div>
+                  <div className="mt-2 text-sm leading-6 text-slate-400">
+                    Public HTTPS endpoint for supported Redis commands.
+                  </div>
+                  <div className="mt-4">
+                    <Button variant="secondary" size="sm" className="gap-2" onClick={() => void handleCopy('REST endpoint', created.credentials.restUrl)}>
+                      Copy
+                    </Button>
+                  </div>
+                </div>
+
+                {secureConnectionCards.map((item) => (
+                  <SecureValueField
+                    key={item.label}
+                    label={item.label}
+                    value={item.value}
+                    preview={item.preview}
+                    detail={item.detail}
+                    emptyValue="Not available yet"
+                    tone="success"
+                    onCopy={(value, label) => handleCopy(label, value)}
+                  />
                 ))}
               </div>
             </div>
@@ -374,8 +403,8 @@ export function CreateDatabaseForm({
 
                   <div className="rounded-[30px] border border-white/10 bg-[#101925] p-5">
                     <div className="text-sm text-slate-300">
-                      JoStrix queues provisioning, issues fresh Redis and REST credentials immediately, and
-                      adds the runtime to your inventory while status moves from provisioning to ready.
+                      JoStrix queues provisioning, issues fresh runtime credentials and REST tokens immediately,
+                      and adds the runtime to your inventory while status moves from provisioning to ready.
                     </div>
                   </div>
                 </div>

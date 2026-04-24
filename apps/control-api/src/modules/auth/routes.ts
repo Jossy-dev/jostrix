@@ -6,7 +6,6 @@ import { clearAuthCookies, authCookieNames, setAuthCookies } from '../../lib/aut
 import { ensureControlPlaneIdentity } from '../../lib/control-plane-user.js';
 import { serializeAuthUser } from '../../lib/serializers.js';
 import {
-  deleteSupabaseAuthUser,
   exchangeSessionTokens,
   sendPasswordResetEmail,
   signInWithEmailPassword,
@@ -131,13 +130,18 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         needsEmailVerification: !authResult.user.emailVerifiedAt && !authResult.session,
       });
     } catch (error) {
-      try {
-        await deleteSupabaseAuthUser(authResult.user.id);
-      } catch (cleanupError) {
-        request.log.error(cleanupError);
-      }
+      request.log.error(
+        {
+          error,
+          supabaseAuthUserId: authResult.user.id,
+          email: authResult.user.email,
+        },
+        'Supabase signup succeeded, but JoStrix could not finish control-plane identity setup.',
+      );
 
-      throw error;
+      throw app.httpErrors.serviceUnavailable(
+        'Your auth account was created, but JoStrix could not finish workspace setup. Please sign in again to retry.',
+      );
     }
   });
 

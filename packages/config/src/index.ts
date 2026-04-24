@@ -1,4 +1,5 @@
 export * from './env/control-plane.js';
+export * from './env/control-worker.js';
 export * from './env/runtime-agent.js';
 export * from './env/api.js';
 export * from './env/web.js';

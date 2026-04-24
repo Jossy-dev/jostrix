@@ -8,7 +8,7 @@ export default function AppDocsPage() {
     {
       href: '/docs/redis-compatibility',
       title: 'Redis compatibility',
-      description: 'redis-cli and client examples.',
+      description: 'Private runtime model and Redis-compatible engine notes.',
     },
     { href: '/security', title: 'Security', description: 'Platform safeguards and operating model.' },
   ];

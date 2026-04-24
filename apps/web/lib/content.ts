@@ -2,7 +2,7 @@ import { planCatalog } from '@jostrix/config';
 
 export const marketingStats = [
   { label: 'Provision to ready', value: '< 30s' },
-  { label: 'REST and Redis access', value: 'Dual-path' },
+  { label: 'Access model', value: 'REST + private runtimes' },
   { label: 'Single billable model', value: 'Clear usage' },
 ];
 
@@ -35,7 +35,7 @@ export const faqs = [
   {
     question: 'Can I connect with standard Redis clients?',
     answer:
-      'Yes. The product surfaces Redis-compatible connection details alongside the REST endpoint. The MVP keeps direct connectivity scoped to trusted environments.',
+      'JoStrix runs Redis-compatible runtimes internally. In the MVP, public access goes through the REST endpoint while raw Redis ports stay private on the orchestrated host.',
   },
   {
     question: 'How are limits enforced?',

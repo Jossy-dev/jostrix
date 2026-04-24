@@ -1,4 +1,8 @@
 import type {
+  ExecuteRedisCommandInput,
+  ExecuteRedisCommandResult,
+  HealthCheckInput,
+  HealthCheckResult,
   ProvisionDatabaseInput,
   ProvisionResult,
   ProvisioningProvider,
@@ -63,6 +67,30 @@ export class AgentProvisioningProvider implements ProvisioningProvider {
       this.baseUrl,
       this.token,
       `/v1/databases/${input.databaseId}/rotate-credentials`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    );
+  }
+
+  async executeCommand(input: ExecuteRedisCommandInput): Promise<ExecuteRedisCommandResult> {
+    return request<ExecuteRedisCommandResult>(
+      this.baseUrl,
+      this.token,
+      `/v1/databases/${input.databaseId}/commands`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    );
+  }
+
+  async checkHealth(input: HealthCheckInput): Promise<HealthCheckResult> {
+    return request<HealthCheckResult>(
+      this.baseUrl,
+      this.token,
+      `/v1/databases/${input.databaseId}/health-check`,
       {
         method: 'POST',
         body: JSON.stringify(input),

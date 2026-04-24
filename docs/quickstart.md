@@ -44,4 +44,4 @@ npm run dev
 - Set `RUNTIME_HOST_PROVIDER=docker` when you want the runtime agent to provision real local containers.
 - Supabase handles signup, login, password recovery, and email verification.
 - REST proxy access uses session auth or per-database REST tokens.
-- Direct Redis connectivity is optimized for trusted/local environments in the MVP.
+- Database runtimes stay private in the MVP; use the REST proxy for public command traffic.

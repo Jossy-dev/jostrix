@@ -5,7 +5,7 @@ import { PublicShell } from '@/components/layout/public-shell';
 const guides = [
   ['Quickstart', 'Create a project, provision a database, and connect in minutes.'],
   ['REST API', 'Use JoStrix as an authenticated HTTP data plane with safe commands.'],
-  ['Redis compatibility', 'Connect with redis-cli or your application client.'],
+  ['Redis compatibility', 'Understand the private runtime model and Redis-compatible engine.'],
   ['Billing and quotas', 'Understand plan limits, overages, and usage visibility.'],
 ];
 

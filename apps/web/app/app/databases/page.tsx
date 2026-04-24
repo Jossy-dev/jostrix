@@ -25,6 +25,8 @@ interface DatabaseListItem {
   };
   endpointHost?: string | null;
   endpointPort?: number | null;
+  tlsEndpointHost?: string | null;
+  tlsEndpointPort?: number | null;
   commandCountMonth?: number | null;
   storageUsageMb?: number | null;
   p95LatencyMs?: number | null;
@@ -149,8 +151,8 @@ export default function DatabasesPage() {
                 </Badge>
                 <CardTitle className="mt-4 text-3xl">Operate every runtime from one clean surface.</CardTitle>
                 <CardDescription className="mt-3 max-w-2xl text-sm leading-7">
-                  Create a database, inspect its access model, and move from provisioning to connection details
-                  without leaving this workspace.
+                  Create a database, inspect its private-runtime posture, and move from provisioning to access
+                  details without leaving this workspace.
                 </CardDescription>
               </div>
 
@@ -192,7 +194,7 @@ export default function DatabasesPage() {
           </CardHeader>
           <CardContent className="grid gap-4 p-6 md:grid-cols-2 xl:grid-cols-4">
             <SummaryMetric label="Provisioned databases" value={databasesValue} detail="Across the active organization" />
-            <SummaryMetric label="Ready for traffic" value={readyValue} detail="Available for Redis and REST access" />
+            <SummaryMetric label="Ready for traffic" value={readyValue} detail="Available for REST traffic and runtime health checks" />
             <SummaryMetric label="Monthly commands" value={commandsValue} detail="Live usage counted from active databases" />
             <SummaryMetric label="Storage footprint" value={storageValue} detail="Current storage estimate across runtimes" />
           </CardContent>
@@ -254,20 +256,28 @@ export default function DatabasesPage() {
                           />
                           <InventoryTile
                             icon={MapPinned}
-                            label="Endpoint"
+                            label="Access model"
                             value={
-                              database.endpointHost && database.endpointPort
-                                ? `${database.endpointHost}:${database.endpointPort}`
-                                : 'Assigned during provisioning'
+                              database.tlsEndpointHost
+                                ? 'TLS + REST'
+                                : database.endpointHost
+                                  ? 'Private TCP + REST'
+                                  : 'REST only'
                             }
-                            detail="Redis connection host"
+                            detail={
+                              database.tlsEndpointHost
+                                ? 'Public TLS endpoint available'
+                                : database.endpointHost
+                                  ? 'Plain TCP kept private/dev only'
+                                  : 'Internal runtime with REST gateway'
+                            }
                           />
                         </div>
 
                         <div className="rounded-[28px] border border-white/10 bg-[#101925] p-4">
-                          <div className="text-xs uppercase tracking-[0.18em] text-slate-500">Connection preview</div>
+                          <div className="text-xs uppercase tracking-[0.18em] text-slate-500">Runtime posture</div>
                           <div className="mt-3 break-all font-mono text-sm leading-6 text-slate-100">
-                            {database.connectionStringPreview ?? 'redis://default:••••@pending:6379'}
+                            {database.connectionStringPreview ?? 'Internal runtime only · REST access appears after provisioning'}
                           </div>
                         </div>
 

@@ -33,6 +33,8 @@ export interface DatabaseSummary {
   engine: string;
   endpointHost?: string | null;
   endpointPort?: number | null;
+  tlsEndpointHost?: string | null;
+  tlsEndpointPort?: number | null;
   restBaseUrl: string;
   connectionStringPreview?: string | null;
   createdAt: string;

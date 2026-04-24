@@ -21,6 +21,7 @@ import {
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, cn } from '@jostrix/ui';
 import { MotionPage, MotionSection, MotionSurface, PresenceSwap } from '@/components/dashboard/motion';
 import { RunCommandPanel } from '@/components/dashboard/run-command-panel';
+import { SecureValueField } from '@/components/dashboard/secure-value-field';
 import { PanelSkeleton, StatusBanner } from '@/components/dashboard/state-patterns';
 import { UsageChart } from '@/components/dashboard/usage-chart';
 import { apiRequest } from '@/lib/api';
@@ -53,6 +54,25 @@ interface DatabaseDetailResponse {
     restUrl: string;
     host?: string | null;
     port?: number | null;
+    tlsHost?: string | null;
+    tlsPort?: number | null;
+    connections: {
+      rest: {
+        url: string;
+      };
+      rediss: {
+        host: string;
+        port: number;
+        connectionStringPreview: string;
+      } | null;
+      redis: {
+        host: string;
+        port: number;
+        connectionStringPreview: string;
+      } | null;
+      preferredConnectionStringPreview: string;
+    };
+    lastHealthCheckAt?: string | null;
     project?: {
       id: string;
       name: string;
@@ -94,7 +114,38 @@ interface RotatedCredentialResponse {
   credentials: {
     redisPassword: string;
     restToken: string;
+    connectionString: string;
+    redissConnectionString?: string | null;
+    redisConnectionString?: string | null;
+    restUrl: string;
   };
+}
+
+interface HealthCheckResponse {
+  health: {
+    status: string;
+    ok: boolean;
+    response: string | null;
+    durationMs: number | null;
+    checkedAt: string;
+    databaseStatus: string;
+  };
+}
+
+function maskConnectionString(value?: string | null) {
+  if (!value) {
+    return null;
+  }
+
+  return value.replace(/:(?!.*:)[^@]+@/, ':••••••••@');
+}
+
+function maskCurlSnippet(value?: string | null) {
+  if (!value) {
+    return null;
+  }
+
+  return value.replace(/Bearer\s+[^\s"]+/i, 'Bearer ••••••••');
 }
 
 export default function DatabaseDetailPage() {
@@ -103,6 +154,7 @@ export default function DatabaseDetailPage() {
   const queryClient = useQueryClient();
   const [revealedCredentials, setRevealedCredentials] = useState<RotatedCredentialResponse['credentials'] | null>(null);
   const [rotating, setRotating] = useState(false);
+  const [healthChecking, setHealthChecking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteConfirmValue, setDeleteConfirmValue] = useState('');
 
@@ -153,6 +205,37 @@ export default function DatabaseDetailPage() {
       toast.error(error instanceof Error ? error.message : 'Unable to rotate credentials');
     } finally {
       setRotating(false);
+    }
+  }
+
+  async function handleHealthCheck() {
+    setHealthChecking(true);
+
+    try {
+      const result = await apiRequest<HealthCheckResponse>(`/databases/${params.databaseId}/health-check`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['database', params.databaseId] }),
+        queryClient.invalidateQueries({ queryKey: ['databases'] }),
+        queryClient.invalidateQueries({ queryKey: ['project-database-detail'] }),
+      ]);
+
+      if (result.health.ok) {
+        toast.success(
+          result.health.durationMs != null
+            ? `Runtime responded in ${formatDecimal(result.health.durationMs)} ms.`
+            : 'Runtime responded successfully.',
+        );
+      } else {
+        toast.error('Health check completed, but the private runtime did not answer successfully.');
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to run runtime health check');
+    } finally {
+      setHealthChecking(false);
     }
   }
 
@@ -228,10 +311,20 @@ export default function DatabaseDetailPage() {
     );
   }
 
-  const redisCliSnippet =
-    revealedCredentials && database.host && database.port
-      ? `redis-cli -h ${database.host} -p ${database.port} -a ${revealedCredentials.redisPassword}`
-      : null;
+  const restCommandSnippet = revealedCredentials
+    ? `curl -X POST "${database.connections.rest.url}/ping" -H "Authorization: Bearer ${revealedCredentials.restToken}" -H "Content-Type: application/json" -d '{"args":[]}'`
+    : null;
+  const redissValue = revealedCredentials?.redissConnectionString ?? null;
+  const redissPreview =
+    database.connections.rediss?.connectionStringPreview ?? maskConnectionString(redissValue);
+  const redisValue = revealedCredentials?.redisConnectionString ?? null;
+  const redisPreview =
+    database.connections.redis?.connectionStringPreview ?? maskConnectionString(redisValue);
+  const runtimeAccess = database.connections.rediss
+    ? 'TLS endpoint + REST'
+    : database.connections.redis
+      ? 'Private TCP + REST'
+      : 'Internal runtime + REST';
 
   return (
     <MotionPage>
@@ -260,9 +353,22 @@ export default function DatabaseDetailPage() {
               </div>
 
               <div className="flex flex-wrap gap-3">
-                <Button variant="secondary" className="gap-2" onClick={() => void handleCopy('REST endpoint', database.restUrl)}>
+                <Button
+                  variant="secondary"
+                  className="gap-2"
+                  onClick={() => void handleCopy('REST endpoint', database.connections.rest.url)}
+                >
                   <Copy className="h-4 w-4" />
                   Copy REST URL
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="gap-2"
+                  onClick={() => void handleHealthCheck()}
+                  disabled={healthChecking || database.status === 'DELETING'}
+                >
+                  {healthChecking ? <RefreshCcw className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                  {healthChecking ? 'Checking runtime' : 'Run health check'}
                 </Button>
                 <Button
                   className="gap-2"
@@ -302,35 +408,33 @@ export default function DatabaseDetailPage() {
               <div className="grid gap-4 lg:grid-cols-2">
                 <ConnectionField
                   icon={Server}
-                  label="Redis endpoint"
-                  value={database.host && database.port ? `${database.host}:${database.port}` : 'Assigned during provisioning'}
-                  detail="Use this host and port with any Redis-compatible client."
-                  {...(database.host && database.port
-                    ? {
-                        actionLabel: 'Copy endpoint',
-                        onAction: () => void handleCopy('Redis endpoint', `${database.host}:${database.port}`),
-                      }
-                    : {})}
+                  label="Runtime access"
+                  value={runtimeAccess}
+                  detail="The Redis-compatible container stays on the private runtime network. JoStrix only exposes the connection surfaces configured for this host."
                 />
                 <ConnectionField
                   icon={Globe2}
                   label="REST endpoint"
-                  value={database.restUrl}
+                  value={database.connections.rest.url}
                   detail="Authenticated HTTP access for the supported command subset."
                   actionLabel="Copy URL"
-                  onAction={() => void handleCopy('REST endpoint', database.restUrl)}
+                  onAction={() => void handleCopy('REST endpoint', database.connections.rest.url)}
                 />
-                <ConnectionField
-                  icon={ShieldCheck}
-                  label="Connection preview"
-                  value={database.connectionStringPreview}
-                  detail="Preview only. Full secrets are shown when the credential set is first issued or rotated."
+                <SecureValueField
+                  label="Redis over TLS"
+                  value={redissValue}
+                  preview={redissPreview}
+                  emptyValue="TLS Redis access is not enabled for this database yet."
+                  detail="Preferred public Redis client endpoint. Hidden by default because it contains the runtime password."
+                  onCopy={(value, label) => handleCopy(label, value)}
                 />
-                <ConnectionField
-                  icon={KeyRound}
-                  label="Current credential previews"
-                  value={`Redis ${database.redisPasswordPreview ?? 'pending'} • REST ${database.tokenPreview ?? 'pending'}`}
-                  detail="Only the final characters are shown until you intentionally rotate."
+                <SecureValueField
+                  label="Private / dev Redis"
+                  value={redisValue}
+                  preview={redisPreview}
+                  emptyValue="Plain TCP Redis is not enabled for this database."
+                  detail="Only use this on trusted private networks or local development."
+                  onCopy={(value, label) => handleCopy(label, value)}
                 />
               </div>
 
@@ -364,23 +468,46 @@ export default function DatabaseDetailPage() {
                         description="These values are shown now so you can store them safely. Copy them before leaving this screen."
                       />
 
-                      <div className="grid gap-4 lg:grid-cols-3">
-                        <SecretTile
-                          label="Redis password"
+                      <div className="grid gap-4 lg:grid-cols-2">
+                        <SecureValueField
+                          label="Runtime password"
                           value={revealedCredentials.redisPassword}
-                          onCopy={() => void handleCopy('Redis password', revealedCredentials.redisPassword)}
+                          emptyValue="Password unavailable"
+                          tone="success"
+                          onCopy={(value, label) => handleCopy(label, value)}
                         />
-                        <SecretTile
+                        <SecureValueField
                           label="REST token"
                           value={revealedCredentials.restToken}
-                          onCopy={() => void handleCopy('REST token', revealedCredentials.restToken)}
+                          emptyValue="REST token unavailable"
+                          tone="success"
+                          onCopy={(value, label) => handleCopy(label, value)}
                         />
-                        <SecretTile
-                          label="redis-cli"
-                          value={redisCliSnippet ?? 'Endpoint is still being assigned'}
-                          {...(redisCliSnippet
-                            ? { onCopy: () => void handleCopy('redis-cli command', redisCliSnippet) }
-                            : {})}
+                        <SecureValueField
+                          label="Redis over TLS"
+                          value={revealedCredentials.redissConnectionString ?? null}
+                          preview={maskConnectionString(revealedCredentials.redissConnectionString)}
+                          emptyValue="TLS Redis access is not enabled for this database."
+                          detail="Public TLS client connection string."
+                          tone="success"
+                          onCopy={(value, label) => handleCopy(label, value)}
+                        />
+                        <SecureValueField
+                          label="Private / dev Redis"
+                          value={revealedCredentials.redisConnectionString ?? null}
+                          preview={maskConnectionString(revealedCredentials.redisConnectionString)}
+                          emptyValue="Plain TCP Redis is not enabled for this database."
+                          detail="Only use on trusted private networks or local development."
+                          tone="success"
+                          onCopy={(value, label) => handleCopy(label, value)}
+                        />
+                        <SecureValueField
+                          label="cURL starter"
+                          value={restCommandSnippet}
+                          preview={maskCurlSnippet(restCommandSnippet)}
+                          emptyValue="REST endpoint becomes active as soon as the runtime is ready"
+                          tone="success"
+                          onCopy={(value, label) => handleCopy(label, value)}
                         />
                       </div>
                     </div>
@@ -419,6 +546,7 @@ export default function DatabaseDetailPage() {
                   <FactRow label="Project" value={database.project?.name ?? 'Unknown project'} />
                   <FactRow label="Region" value={database.regionName ?? database.regionCode} />
                   <FactRow label="Engine" value={database.engine === 'VALKEY' ? 'Valkey-compatible' : 'Redis-compatible'} />
+                  <FactRow label="Last health check" value={database.lastHealthCheckAt ? formatDateTime(database.lastHealthCheckAt) : 'Not run yet'} />
                   <FactRow label="Created" value={formatDateTime(database.createdAt)} />
                 </div>
               </div>
@@ -531,8 +659,8 @@ export default function DatabaseDetailPage() {
               <FactCard
                 icon={ShieldCheck}
                 label="Access posture"
-                value="Password + token"
-                detail="Redis auth and REST token auth are both enforced"
+                value={database.connections.rediss ? 'TLS + REST' : database.connections.redis ? 'Private TCP + REST' : 'REST only'}
+                detail="TLS is the preferred public Redis surface. Plain TCP stays optional and private/dev only."
               />
               <FactCard
                 icon={Clock3}
@@ -593,7 +721,7 @@ function StatusMessage({ status }: { status: string }) {
       <StatusBanner
         tone="success"
         title="Runtime is ready for traffic"
-        description="The access surface is live. You can connect through Redis clients, issue REST commands, and review usage as soon as requests begin."
+        description="The private runtime is healthy. Use the REST endpoint and issued tokens to send commands and review usage as requests begin."
       />
     );
   }
@@ -619,11 +747,11 @@ function StatusMessage({ status }: { status: string }) {
   }
 
   return (
-    <StatusBanner
-      tone="info"
-      title="Provisioning is underway"
-      description="JoStrix has accepted the request and is assigning the runtime. Connection details will become fully usable once the database reports ready."
-    />
+      <StatusBanner
+        tone="info"
+        title="Provisioning is underway"
+        description="JoStrix has accepted the request and is assigning the private runtime. REST access and health checks become fully usable once the database reports ready."
+      />
   );
 }
 
@@ -677,33 +805,6 @@ function ConnectionField({
           <Button variant="secondary" size="sm" className="shrink-0 gap-2" onClick={onAction}>
             <Copy className="h-4 w-4" />
             {actionLabel}
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function SecretTile({
-  label,
-  value,
-  onCopy,
-}: {
-  label: string;
-  value: string;
-  onCopy?: () => void;
-}) {
-  return (
-    <div className="rounded-[28px] border border-emerald-400/20 bg-emerald-400/10 p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs uppercase tracking-[0.18em] text-emerald-100/80">{label}</div>
-          <div className="mt-3 break-all font-mono text-sm leading-6 text-white">{value}</div>
-        </div>
-        {onCopy ? (
-          <Button variant="secondary" size="sm" className="gap-2" onClick={onCopy}>
-            <Copy className="h-4 w-4" />
-            Copy
           </Button>
         ) : null}
       </div>

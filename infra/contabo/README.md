@@ -25,3 +25,28 @@ These notes describe the later migration stages where JoStrix moves from `Vercel
 - Run control-plane services independently so API traffic and background work can scale separately.
 - Back up PostgreSQL independently from VPS snapshots.
 - Treat queue Redis as infrastructure, not customer data-plane Redis.
+
+## Runtime-agent checks
+
+Verify the agent locally on the host:
+
+```bash
+curl http://127.0.0.1:4300/health
+curl http://127.0.0.1:4300/ready
+```
+
+Check the systemd service:
+
+```bash
+sudo systemctl status jostrix-runtime-agent --no-pager
+journalctl -u jostrix-runtime-agent -n 200 --no-pager
+```
+
+Check managed runtimes:
+
+```bash
+sudo docker ps --filter label=jostrix.managed=true
+sudo docker volume ls --filter name=jostrix-data-
+```
+
+Use the production runbook in [docs/production-runbook.md](../../docs/production-runbook.md) for the full Render + Contabo deployment order and smoke test.

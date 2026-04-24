@@ -53,10 +53,6 @@ function createPublicClient() {
   return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, authClientConfig);
 }
 
-function createAdminClient() {
-  return createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, authClientConfig);
-}
-
 type VerifyOtpParams = Parameters<ReturnType<typeof createPublicClient>['auth']['verifyOtp']>[0];
 
 export type SupabaseOtpType = Extract<VerifyOtpParams, { token_hash: string }>['type'];
@@ -340,14 +336,5 @@ export async function signOutSession(tokens: { accessToken: string; refreshToken
 
   if (error) {
     mapAuthError(error, 'Unable to sign out the active session.', 400);
-  }
-}
-
-export async function deleteSupabaseAuthUser(userId: string) {
-  const client = createAdminClient();
-  const { error } = await client.auth.admin.deleteUser(userId);
-
-  if (error) {
-    mapAuthError(error, 'Unable to clean up the Supabase auth user.', 500);
   }
 }

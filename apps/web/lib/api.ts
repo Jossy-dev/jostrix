@@ -41,6 +41,10 @@ function redirectToLoginIfNeeded(path: string) {
   window.location.assign(loginUrl.toString());
 }
 
+export function normalizeApiPath(path: string) {
+  return path === '/api' || path.startsWith('/api/') ? path : `/api${path}`;
+}
+
 export async function apiRequest<T>(
   path: string,
   init?: RequestInit & { skipCsrf?: boolean },
@@ -59,7 +63,7 @@ export async function apiRequest<T>(
     }
   }
 
-  const response = await fetch(path.startsWith('/api') ? path : `/api${path}`, {
+  const response = await fetch(normalizeApiPath(path), {
     ...init,
     credentials: 'include',
     headers,

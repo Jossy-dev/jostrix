@@ -254,7 +254,7 @@ export function RunCommandPanel({ databaseId }: { databaseId: string }) {
                     </div>
                     <div className="max-w-md text-sm leading-6 text-slate-500">
                       This is useful for testing credential flow, validating access, and confirming the database
-                      is ready before wiring the endpoint into your app.
+                      is ready before wiring the REST endpoint into your app.
                     </div>
                   </div>
                 )}

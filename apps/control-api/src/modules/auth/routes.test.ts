@@ -14,7 +14,6 @@ const prismaMock = {
 };
 
 const ensureControlPlaneIdentity = vi.fn();
-const deleteSupabaseAuthUser = vi.fn();
 const exchangeSessionTokens = vi.fn();
 const sendPasswordResetEmail = vi.fn();
 const signInWithEmailPassword = vi.fn();
@@ -35,7 +34,6 @@ vi.mock('../../lib/control-plane-user.js', () => ({
 }));
 
 vi.mock('../../lib/supabase.js', () => ({
-  deleteSupabaseAuthUser,
   exchangeSessionTokens,
   sendPasswordResetEmail,
   signInWithEmailPassword,
@@ -117,19 +115,18 @@ describe('authRoutes', () => {
     process.env.QUEUE_REDIS_URL = 'redis://127.0.0.1:6379';
     process.env.SUPABASE_URL = 'https://jostrix.supabase.co';
     process.env.SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_test_key_12345678901234567890';
-    process.env.SUPABASE_SERVICE_ROLE_KEY = 'sb_service_role_test_key_12345678901234567890';
     process.env.JWT_SECRET = 'j'.repeat(32);
     process.env.COOKIE_SECRET = 'c'.repeat(32);
     process.env.ENCRYPTION_KEY = 'e'.repeat(16);
     process.env.INTERNAL_API_TOKEN = 'internal-token-123456';
     process.env.WEB_URL = 'http://localhost:3000';
     process.env.CONTROL_API_URL = 'http://localhost:4000';
+    process.env.RUNTIME_AGENT_URL = 'https://runtime.jostrix.test';
   });
 
   afterEach(() => {
     delete process.env.SUPABASE_URL;
     delete process.env.SUPABASE_PUBLISHABLE_KEY;
-    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   });
 
   it('creates a Supabase-backed account and sets auth cookies on signup', async () => {
@@ -175,6 +172,36 @@ describe('authRoutes', () => {
         organizationName: 'Acme Cache',
       }),
     );
+
+    await app.close();
+  });
+
+  it('returns a retryable service error when control-plane bootstrap fails after signup', async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    signUpWithEmailPassword.mockResolvedValue({
+      user: authUser,
+      session: authSession,
+    });
+    ensureControlPlaneIdentity.mockRejectedValue(new Error('billing bootstrap failed'));
+
+    const app = await createTestApp();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      payload: {
+        name: 'Owner Example',
+        organizationName: 'Acme Cache',
+        email: 'owner@example.com',
+        password: 'Password12345',
+      },
+    });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      message:
+        'Your auth account was created, but JoStrix could not finish workspace setup. Please sign in again to retry.',
+    });
 
     await app.close();
   });

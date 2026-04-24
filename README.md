@@ -16,6 +16,7 @@ JoStrix is a production-minded managed Redis/Valkey MVP with a premium Next.js d
 - `packages/ui`: shared UI components
 - `packages/sdk-js`: lightweight JavaScript client
 - `docs`: architecture, quickstart, deployment topology, API notes, and load test script
+- `docs/production-runbook.md`: deployment, smoke testing, logs, backups, and recovery steps
 - `infra/docker`: local compose reference
 - `infra/render`: phase-1 Render blueprint examples for the control plane
 - `infra/contabo`: notes for moving the control plane and web stack onto Contabo later
@@ -126,7 +127,7 @@ The default local setup keeps `PROVISIONING_PROVIDER=agent` and `RUNTIME_HOST_PR
 - The REST proxy only exposes an allowlisted command subset.
 - Control-plane mutations are audited and rate limited.
 - The runtime agent requires a dedicated internal token and is intended to live on trusted infrastructure.
-- Direct Redis connectivity is scoped to trusted/local environments for MVP.
+- Database runtimes stay on a private network in the MVP; public traffic goes through the REST proxy and control plane.
 
 ## Tests
 
@@ -136,10 +137,12 @@ The repo includes unit coverage for pricing, command validation, mock provisioni
 npm run test
 ```
 
+Production deployment and smoke-test steps live in [docs/production-runbook.md](docs/production-runbook.md).
+
 ## Known limitations
 
 - Single-host orchestration only
-- Direct Redis access does not yet include a dedicated TLS proxy layer
+- Public data-plane access is REST-first today; private Redis protocol gateways and TLS termination are future work
 - Team invites and organization switching are scaffolded but not fully surfaced in UI
 - Stripe checkout is real when keys are configured, otherwise it falls back to a mock checkout path
 - Metering aggregation is basic hourly rollup logic
@@ -147,7 +150,7 @@ npm run test
 ## Roadmap
 
 - Multi-host scheduling and placement
-- TLS-backed Redis connection endpoints
+- Optional private Redis protocol gateways and TLS termination
 - Backup and snapshot execution
 - Full Stripe webhook lifecycle
 - Invite flows, organization switching, and richer RBAC surfaces

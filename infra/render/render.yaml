@@ -3,9 +3,10 @@ services:
     name: jostrix-control-api
     runtime: node
     rootDir: .
-    buildCommand: npm install && npm run build --workspace @jostrix/control-api
+    buildCommand: npm install && npm run build:control-api
+    preDeployCommand: npm run prisma:migrate:deploy && npm run prisma:bootstrap
     startCommand: npm run start --workspace @jostrix/control-api
-    healthCheckPath: /health
+    healthCheckPath: /ready
     autoDeploy: true
     envVars:
       - key: NODE_ENV
@@ -20,7 +21,13 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
+      - key: DIRECT_URL
+        sync: false
       - key: QUEUE_REDIS_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
         sync: false
       - key: JWT_SECRET
         sync: false
@@ -41,27 +48,21 @@ services:
     name: jostrix-control-worker
     runtime: node
     rootDir: .
-    buildCommand: npm install && npm run build --workspace @jostrix/control-worker
+    buildCommand: npm install && npm run build:control-worker
     startCommand: npm run start --workspace @jostrix/control-worker
     autoDeploy: true
     envVars:
       - key: NODE_ENV
         value: production
-      - key: WEB_URL
-        sync: false
-      - key: CONTROL_API_URL
-        sync: false
       - key: DATABASE_URL
         sync: false
       - key: QUEUE_REDIS_URL
         sync: false
-      - key: JWT_SECRET
-        sync: false
-      - key: COOKIE_SECRET
-        sync: false
       - key: ENCRYPTION_KEY
         sync: false
       - key: INTERNAL_API_TOKEN
+        sync: false
+      - key: CONTROL_API_URL
         sync: false
       - key: RUNTIME_AGENT_URL
         sync: false

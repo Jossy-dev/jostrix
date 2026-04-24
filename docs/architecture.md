@@ -27,10 +27,11 @@
 
 - Control plane metadata: PostgreSQL
 - Queue and async orchestration: Redis on a dedicated queue port
-- Data plane runtime: isolated Dockerized Valkey instances on a single orchestrated host
+- Data plane runtime: isolated internal-only Dockerized Valkey instances on a single orchestrated host
 - Runtime host boundary: `runtime-agent` authenticated with an internal token
 - Authentication: secure cookies for browser sessions, hashed API keys for programmatic control-plane access
 - REST data-plane auth: per-database hashed tokens
+- Public access model: REST-first; raw Redis ports stay private in the MVP
 
 ## Deployment stages
 
@@ -46,6 +47,6 @@ The codebase stays stable across those stages because app boundaries follow prod
 ## Evolution path
 
 - Swap Docker host providers for Nomad, Kubernetes, or VM-backed providers without rewriting route handlers
-- Add TLS termination and private networking layers for direct Redis access
+- Add optional private-network or TLS-backed Redis protocol access without weakening the REST-first default
 - Expand metering into rollup tables, invoice generation, and Stripe webhooks
 - Move from single-host scheduling into multi-host placement and region-aware orchestration

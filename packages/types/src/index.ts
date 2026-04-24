@@ -28,6 +28,8 @@ export const databaseSchema = z.object({
   engine: databaseEngineSchema,
   endpointHost: z.string().nullable(),
   endpointPort: z.number().nullable(),
+  tlsEndpointHost: z.string().nullable().optional(),
+  tlsEndpointPort: z.number().nullable().optional(),
   restBaseUrl: z.string(),
   connectionStringPreview: z.string(),
   createdAt: z.string(),

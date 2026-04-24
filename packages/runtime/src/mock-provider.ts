@@ -1,5 +1,8 @@
-import { createSecret } from './secrets.js';
 import type {
+  ExecuteRedisCommandInput,
+  ExecuteRedisCommandResult,
+  HealthCheckInput,
+  HealthCheckResult,
   ProvisioningProvider,
   ProvisionDatabaseInput,
   ProvisionResult,
@@ -13,8 +16,8 @@ export class MockProvisioningProvider implements ProvisioningProvider {
   async createDatabase(input: ProvisionDatabaseInput): Promise<ProvisionResult> {
     return {
       containerName: `mock-${input.databaseId}`,
-      endpointHost: input.publicHost,
-      endpointPort: input.portRange.start,
+      endpointHost: null,
+      endpointPort: null,
       internalHost: `${input.slug}.mock`,
       internalPort: 6379,
     };
@@ -22,8 +25,55 @@ export class MockProvisioningProvider implements ProvisioningProvider {
 
   async deleteDatabase(): Promise<void> {}
 
-  async rotateCredentials(_input: RotateCredentialsInput): Promise<RotateCredentialsResult> {
-    return { password: createSecret('jxpwd', 18) };
+  async rotateCredentials(input: RotateCredentialsInput): Promise<RotateCredentialsResult> {
+    return { password: input.nextPassword };
+  }
+
+  async executeCommand(input: ExecuteRedisCommandInput): Promise<ExecuteRedisCommandResult> {
+    const command = input.command.toLowerCase();
+
+    switch (command) {
+      case 'ping':
+        return { result: input.args[0] ?? 'PONG', durationMs: 1 };
+      case 'get':
+        return { result: null, durationMs: 1 };
+      case 'set':
+        return { result: 'OK', durationMs: 1 };
+      case 'del':
+        return { result: 1, durationMs: 1 };
+      case 'expire':
+        return { result: 1, durationMs: 1 };
+      case 'ttl':
+        return { result: -1, durationMs: 1 };
+      case 'hget':
+        return { result: null, durationMs: 1 };
+      case 'hset':
+        return { result: 1, durationMs: 1 };
+      case 'lpush':
+      case 'rpush':
+      case 'sadd':
+        return { result: input.args.length - 1, durationMs: 1 };
+      case 'lrange':
+      case 'smembers':
+      case 'zrange':
+        return { result: [], durationMs: 1 };
+      case 'zadd':
+        return { result: 1, durationMs: 1 };
+      case 'incr':
+        return { result: 1, durationMs: 1 };
+      default:
+        return { result: `MOCK:${input.command.toUpperCase()}`, durationMs: 1 };
+    }
+  }
+
+  async checkHealth(_input: HealthCheckInput): Promise<HealthCheckResult> {
+    return {
+      status: 'ready',
+      ok: true,
+      response: 'PONG',
+      durationMs: 1,
+      checkedAt: new Date().toISOString(),
+    };
   }
 
   async getStatus(): Promise<RuntimeStatus> {

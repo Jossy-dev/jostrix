@@ -9,7 +9,8 @@ import type {
   User,
 } from '@jostrix/db';
 import { formatRegionLabel } from '@jostrix/config';
-import { maskSecret, toIsoString } from './utils.js';
+import { buildDatabaseConnectionBundle } from './database-connections.js';
+import { toIsoString } from './utils.js';
 
 type MembershipWithOrganization = Membership & { organization: Organization };
 
@@ -42,8 +43,7 @@ export function serializeDatabase(
     project?: Project;
   },
 ) {
-  const host = database.endpointHost ?? database.internalHost ?? 'pending';
-  const port = database.endpointPort ?? database.internalPort ?? 6379;
+  const connections = buildDatabaseConnectionBundle(database, 'http://127.0.0.1');
 
   return {
     id: database.id,
@@ -59,8 +59,10 @@ export function serializeDatabase(
     engine: database.engine,
     endpointHost: database.endpointHost,
     endpointPort: database.endpointPort,
+    tlsEndpointHost: database.tlsEndpointHost,
+    tlsEndpointPort: database.tlsEndpointPort,
     restBaseUrl: `/rest/${database.id}`,
-    connectionStringPreview: `redis://default:${maskSecret('credential')}@${host}:${port}`,
+    connectionStringPreview: connections.preferredConnectionStringPreview,
     createdAt: database.createdAt.toISOString(),
     commandCountMonth: database.commandCountMonth,
     storageUsageMb: database.storageUsageMb,

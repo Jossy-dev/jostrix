@@ -18,6 +18,9 @@ export interface ProjectBootstrapState {
     name: string;
     status: string;
     connectionString?: string;
+    redissConnectionString?: string | null;
+    redisConnectionString?: string | null;
+    restUrl?: string;
     redisPassword?: string;
     restToken?: string;
   } | undefined;

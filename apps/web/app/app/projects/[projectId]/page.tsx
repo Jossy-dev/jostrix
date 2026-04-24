@@ -9,6 +9,7 @@ import { defaultLaunchRegion } from '@jostrix/config';
 import { ArrowRight, Copy, Database, RadioTower, RefreshCw, Server, ShieldCheck } from 'lucide-react';
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@jostrix/ui';
 import { MotionPage, MotionSection, MotionSurface } from '@/components/dashboard/motion';
+import { SecureValueField } from '@/components/dashboard/secure-value-field';
 import { apiRequest } from '@/lib/api';
 import {
   clearProjectBootstrapState,
@@ -28,6 +29,22 @@ interface DatabaseDetailResponse {
     host?: string | null;
     port?: number | null;
     restUrl: string;
+    connections: {
+      rest: {
+        url: string;
+      };
+      rediss: {
+        host: string;
+        port: number;
+        connectionStringPreview: string;
+      } | null;
+      redis: {
+        host: string;
+        port: number;
+        connectionStringPreview: string;
+      } | null;
+      preferredConnectionStringPreview: string;
+    };
     tokenPreview?: string | null;
     redisPasswordPreview?: string | null;
     recentTasks: {
@@ -39,6 +56,14 @@ interface DatabaseDetailResponse {
       errorMessage?: string | null;
     }[];
   };
+}
+
+function maskConnectionString(value?: string | null) {
+  if (!value) {
+    return null;
+  }
+
+  return value.replace(/:(?!.*:)[^@]+@/, ':••••••••@');
 }
 
 interface CreateApiKeyResponse {
@@ -154,26 +179,35 @@ export default function ProjectDetailPage() {
 
   const databaseDetail = databaseDetailQuery.data?.database;
   const projectStatus = primaryDatabase?.status ?? 'PENDING';
-  const redisConnection =
-    bootstrapState?.database?.connectionString ??
+  const redissValue = bootstrapState?.database?.redissConnectionString ?? null;
+  const redissPreview =
+    databaseDetail?.connections.rediss?.connectionStringPreview ?? maskConnectionString(redissValue);
+  const redisValue = bootstrapState?.database?.redisConnectionString ?? null;
+  const redisPreview =
+    databaseDetail?.connections.redis?.connectionStringPreview ?? maskConnectionString(redisValue);
+  const runtimeCompatibility =
+    redissPreview ??
+    redisPreview ??
+    databaseDetail?.connections.preferredConnectionStringPreview ??
     primaryDatabase?.connectionStringPreview ??
-    'A Redis connection string will appear here after setup completes.';
-  const redisEndpoint =
-    databaseDetail?.host && databaseDetail?.port
-      ? `${databaseDetail.host}:${databaseDetail.port}`
-      : 'Provisioning will assign the Redis endpoint here.';
+    'Internal runtime only. JoStrix keeps the Redis-compatible engine private and exposes REST access publicly.';
+  const runtimeAccess = redissPreview
+    ? 'TLS endpoint + REST'
+    : redisPreview
+      ? 'Private TCP + REST'
+      : 'Internal runtime + REST';
   const restEndpoint =
-    databaseDetail?.restUrl ?? (primaryDatabase ? `/api/rest/${primaryDatabase.id}` : 'REST endpoint appears after the first database is created.');
-  const apiKeyValue = bootstrapState?.apiKey?.prefix ? `${bootstrapState.apiKey.prefix}••••` : 'Issue a project key to connect securely.';
-  const secretValue = bootstrapState?.apiKey?.secret ?? 'Secret keys are only shown once in the browser that created them.';
-  const redisPasswordValue =
-    bootstrapState?.database?.redisPassword ??
-    databaseDetail?.redisPasswordPreview ??
-    'A fresh Redis password is shown immediately after setup or rotation.';
-  const restTokenValue =
-    bootstrapState?.database?.restToken ??
-    databaseDetail?.tokenPreview ??
-    'A fresh REST token is shown immediately after setup or rotation.';
+    databaseDetail?.connections.rest.url ??
+    databaseDetail?.restUrl ??
+    bootstrapState?.database?.restUrl ??
+    (primaryDatabase
+      ? `/api/rest/${primaryDatabase.id}`
+      : 'REST endpoint appears after the first database is created.');
+  const apiKeyValue = bootstrapState?.apiKey?.prefix ?? null;
+  const apiKeyPreview = bootstrapState?.apiKey?.prefix ? `${bootstrapState.apiKey.prefix}••••` : null;
+  const secretValue = bootstrapState?.apiKey?.secret ?? null;
+  const redisPasswordValue = bootstrapState?.database?.redisPassword ?? null;
+  const restTokenValue = bootstrapState?.database?.restToken ?? null;
   const recentActivity = databaseDetail?.recentTasks ?? [];
 
   return (
@@ -237,24 +271,14 @@ export default function ProjectDetailPage() {
           <Card className="h-full overflow-hidden border-white/10 bg-[#0c141d]">
             <CardHeader className="border-b border-white/10 pb-5">
               <CardTitle className="text-2xl">Connect to this project</CardTitle>
-              <CardDescription>Everything your app needs to reach Redis or the REST proxy lives here.</CardDescription>
+              <CardDescription>Everything your app needs to reach the REST gateway and manage the private runtime lives here.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 p-6">
               <ConnectionBlock
                 icon={Server}
-                label="Redis endpoint"
-                value={redisEndpoint}
-                detail="Use this host and port with redis-cli or your existing Redis client."
-                copyValue={databaseDetail?.host && databaseDetail?.port ? redisEndpoint : undefined}
-                onCopy={handleCopy}
-              />
-              <ConnectionBlock
-                icon={Database}
-                label="Redis connection string"
-                value={redisConnection}
-                detail="Ready for copy-paste into your app configuration."
-                copyValue={bootstrapState?.database?.connectionString}
-                onCopy={handleCopy}
+                label="Runtime access"
+                value={runtimeAccess}
+                detail="JoStrix keeps the runtime on a private network and exposes only the connection surfaces configured for this host."
               />
               <ConnectionBlock
                 icon={RadioTower}
@@ -263,6 +287,28 @@ export default function ProjectDetailPage() {
                 detail="Issue safe Redis commands over HTTPS from your own backend or tooling."
                 copyValue={databaseDetail?.restUrl ?? (primaryDatabase ? restEndpoint : undefined)}
                 onCopy={handleCopy}
+              />
+              <SecureValueField
+                label="Redis over TLS"
+                value={redissValue}
+                preview={redissPreview}
+                emptyValue="TLS Redis access is not enabled for this database yet."
+                detail="Preferred public Redis client endpoint. Hidden by default because it contains the runtime password."
+                onCopy={handleCopy}
+              />
+              <SecureValueField
+                label="Private / dev Redis"
+                value={redisValue}
+                preview={redisPreview}
+                emptyValue="Plain TCP Redis is not enabled for this database."
+                detail="Only use this on trusted private networks or local development."
+                onCopy={handleCopy}
+              />
+              <ConnectionBlock
+                icon={Database}
+                label="Preferred preview"
+                value={runtimeCompatibility}
+                detail="JoStrix prefers TLS when available, then falls back to private/dev TCP."
               />
             </CardContent>
           </Card>
@@ -275,28 +321,32 @@ export default function ProjectDetailPage() {
               <CardDescription>JoStrix reveals fresh secrets once. Keep what you need, then clear them from the browser.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 p-6">
-              <SecretBlock
+              <SecureValueField
                 label="API key"
                 value={apiKeyValue}
-                copyValue={bootstrapState?.apiKey?.prefix ? `${bootstrapState.apiKey.prefix}••••` : undefined}
+                preview={apiKeyPreview ?? undefined}
+                emptyValue="Issue a project key to connect securely."
                 onCopy={handleCopy}
               />
-              <SecretBlock
+              <SecureValueField
                 label="Secret key"
                 value={secretValue}
-                copyValue={bootstrapState?.apiKey?.secret}
+                preview={secretValue ? undefined : null}
+                emptyValue="Secret keys are only shown once in the browser that created them."
                 onCopy={handleCopy}
               />
-              <SecretBlock
-                label="Redis password"
+              <SecureValueField
+                label="Runtime password"
                 value={redisPasswordValue}
-                copyValue={bootstrapState?.database?.redisPassword}
+                preview={databaseDetail?.redisPasswordPreview ?? undefined}
+                emptyValue="A fresh runtime password is shown immediately after setup or rotation."
                 onCopy={handleCopy}
               />
-              <SecretBlock
+              <SecureValueField
                 label="REST token"
                 value={restTokenValue}
-                copyValue={bootstrapState?.database?.restToken}
+                preview={databaseDetail?.tokenPreview ?? undefined}
+                emptyValue="A fresh REST token is shown immediately after setup or rotation."
                 onCopy={handleCopy}
               />
             </CardContent>
@@ -381,7 +431,7 @@ function ConnectionBlock({
   value: string;
   detail: string;
   copyValue?: string | undefined;
-  onCopy: (value: string, label: string) => Promise<void>;
+  onCopy?: (value: string, label: string) => Promise<void>;
 }) {
   return (
     <div className="rounded-[28px] border border-white/10 bg-[#101925] p-4">
@@ -395,7 +445,7 @@ function ConnectionBlock({
               <div className="text-xs uppercase tracking-[0.18em] text-slate-500">{label}</div>
               <div className="mt-2 break-all font-mono text-sm leading-6 text-slate-100">{value}</div>
             </div>
-            {copyValue ? (
+            {copyValue && onCopy ? (
               <Button variant="secondary" size="sm" className="gap-2" onClick={() => void onCopy(copyValue, label)}>
                 <Copy className="h-4 w-4" />
                 Copy
@@ -404,35 +454,6 @@ function ConnectionBlock({
           </div>
           <div className="mt-3 text-sm leading-6 text-slate-400">{detail}</div>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function SecretBlock({
-  label,
-  value,
-  copyValue,
-  onCopy,
-}: {
-  label: string;
-  value: string;
-  copyValue?: string | undefined;
-  onCopy: (value: string, label: string) => Promise<void>;
-}) {
-  return (
-    <div className="rounded-[28px] border border-white/10 bg-[#101925] p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="text-xs uppercase tracking-[0.18em] text-slate-500">{label}</div>
-          <div className="mt-2 break-all font-mono text-sm leading-6 text-slate-100">{value}</div>
-        </div>
-        {copyValue ? (
-          <Button variant="secondary" size="sm" className="gap-2" onClick={() => void onCopy(copyValue, label)}>
-            <Copy className="h-4 w-4" />
-            Copy
-          </Button>
-        ) : null}
       </div>
     </div>
   );

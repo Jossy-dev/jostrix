@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   DatabaseStatus,
   decryptSecret,
+  ensureControlPlaneBootstrap,
   encryptSecret,
   prisma,
   type DatabaseCredential,
@@ -10,12 +11,12 @@ import {
 import { hasPermission, planCatalog } from '@jostrix/config';
 import { createSecret, queueNames, sha256 } from '@jostrix/runtime';
 import { writeAuditLog } from '../../lib/audit.js';
+import { buildDatabaseConnectionBundle } from '../../lib/database-connections.js';
 import { env } from '../../env.js';
-import { destroyDatabaseRedisClients } from '../../lib/redis-client.js';
-import { createRuntimeAdminClient, rotateRuntimePassword, safeQuitRuntimeClient } from '../../lib/runtime-credentials.js';
+import { runtimeProvider } from '../../lib/runtime-provider.js';
 import { serializeDatabase, serializeUsageRollups } from '../../lib/serializers.js';
 import { provisioningQueue } from '../../lib/queue.js';
-import { slugify } from '../../lib/utils.js';
+import { slugify, toIsoString } from '../../lib/utils.js';
 
 const createDatabaseSchema = z.object({
   projectId: z.string().min(1),
@@ -25,6 +26,27 @@ const createDatabaseSchema = z.object({
 });
 
 export const databaseRoutes: FastifyPluginAsync = async (app) => {
+  function runtimeContainerInput(database: { id: string; internalHost: string | null }, password: string) {
+    return {
+      databaseId: database.id,
+      password,
+      ...(database.internalHost ? { containerName: database.internalHost } : {}),
+    };
+  }
+
+  function rotateRuntimeInput(
+    database: { id: string; internalHost: string | null },
+    currentPassword: string,
+    nextPassword: string,
+  ) {
+    return {
+      databaseId: database.id,
+      currentPassword,
+      nextPassword,
+      ...(database.internalHost ? { containerName: database.internalHost } : {}),
+    };
+  }
+
   app.get('/databases', { schema: { tags: ['databases'], summary: 'List databases' } }, async (request) => {
     const auth = await request.requireAuth();
     const databases = await prisma.database.findMany({
@@ -47,6 +69,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
   app.post('/databases', { schema: { tags: ['databases'], summary: 'Create a database' } }, async (request, reply) => {
     const auth = await request.requireAuth();
     request.assertCsrf();
+    await ensureControlPlaneBootstrap();
 
     if (!hasPermission(auth.role, 'database:write')) {
       throw app.httpErrors.forbidden('You do not have permission to create databases.');
@@ -205,12 +228,17 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       userAgent: request.headers['user-agent'],
     });
 
+    const connections = buildDatabaseConnectionBundle(created.database, env.CONTROL_API_URL, redisPassword);
+
     return reply.code(201).send({
       database: serializeDatabase(hydratedDatabase),
       credentials: {
         redisPassword,
         restToken,
-        connectionString: `redis://default:${redisPassword}@${env.DATABASE_PUBLIC_HOST}:pending`,
+        connectionString: connections.preferredConnectionString,
+        redissConnectionString: connections.rediss?.connectionString ?? null,
+        redisConnectionString: connections.redis?.connectionString ?? null,
+        restUrl: connections.rest.url,
       },
     });
   });
@@ -246,13 +274,18 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       (item) => item.type === 'REDIS_PASSWORD',
     ) as DatabaseCredential | undefined;
     const restCredential = database.credentials.find((item) => item.type === 'REST_TOKEN');
+    const connections = buildDatabaseConnectionBundle(database, env.CONTROL_API_URL);
 
     return {
       database: {
         ...serializeDatabase(database),
         host: database.endpointHost,
         port: database.endpointPort,
-        restUrl: `${env.CONTROL_API_URL}/rest/${database.id}`,
+        tlsHost: database.tlsEndpointHost,
+        tlsPort: database.tlsEndpointPort,
+        restUrl: connections.rest.url,
+        connections,
+        lastHealthCheckAt: toIsoString(database.lastHealthCheckAt),
         tokenPreview: restCredential?.tokenPrefix
           ? `${restCredential.tokenPrefix}••••${restCredential.lastFour ?? ''}`
           : null,
@@ -345,7 +378,7 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       },
     });
 
-    if (!database || !database.endpointHost || !database.endpointPort) {
+    if (!database || database.status !== DatabaseStatus.READY) {
       throw app.httpErrors.notFound('Database not found or not ready.');
     }
 
@@ -357,35 +390,18 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
     const nextPassword = createSecret('jxpwd', 18);
     const nextRestToken = createSecret('jxrt', 18);
     const oldPassword = decryptSecret(currentPassword.secretCiphertext, env.ENCRYPTION_KEY);
-    const client = createRuntimeAdminClient({
-      databaseId: database.id,
-      host: database.endpointHost,
-      port: database.endpointPort,
-      password: oldPassword,
-    });
+    let rotatedPassword = nextPassword;
 
     try {
-      await client.connect();
-      await rotateRuntimePassword(client, nextPassword);
+      const result = await runtimeProvider.rotateCredentials(
+        rotateRuntimeInput(database, oldPassword, nextPassword),
+      );
+      rotatedPassword = result.password;
     } catch (error) {
       throw app.httpErrors.badGateway(
         error instanceof Error
           ? `Unable to rotate runtime credentials right now: ${error.message}`
           : 'Unable to rotate runtime credentials right now.',
-      );
-    } finally {
-      await safeQuitRuntimeClient(client);
-    }
-
-    try {
-      await destroyDatabaseRedisClients(database.id);
-    } catch (error) {
-      request.log.warn(
-        {
-          databaseId: database.id,
-          error,
-        },
-        'Failed to clear cached Redis clients after credential rotation.',
       );
     }
 
@@ -400,8 +416,8 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
             databaseId: database.id,
             type: 'REDIS_PASSWORD',
             label: 'default',
-            secretCiphertext: encryptSecret(nextPassword, env.ENCRYPTION_KEY),
-            lastFour: nextPassword.slice(-4),
+            secretCiphertext: encryptSecret(rotatedPassword, env.ENCRYPTION_KEY),
+            lastFour: rotatedPassword.slice(-4),
             lastRevealedAt: new Date(),
           },
           {
@@ -428,10 +444,79 @@ export const databaseRoutes: FastifyPluginAsync = async (app) => {
       userAgent: request.headers['user-agent'],
     });
 
+    const connections = buildDatabaseConnectionBundle(database, env.CONTROL_API_URL, rotatedPassword);
+
     return {
       credentials: {
-        redisPassword: nextPassword,
+        redisPassword: rotatedPassword,
         restToken: nextRestToken,
+        connectionString: connections.preferredConnectionString,
+        redissConnectionString: connections.rediss?.connectionString ?? null,
+        redisConnectionString: connections.redis?.connectionString ?? null,
+        restUrl: connections.rest.url,
+      },
+    };
+  });
+
+  app.post('/databases/:id/health-check', { schema: { tags: ['databases'], summary: 'Run a runtime health check' } }, async (request) => {
+    const auth = await request.requireAuth();
+    request.assertCsrf();
+
+    const params = z.object({ id: z.string() }).parse(request.params);
+    const database = await prisma.database.findFirst({
+      where: {
+        id: params.id,
+        organizationId: auth.organizationId,
+      },
+      include: {
+        credentials: {
+          where: {
+            type: 'REDIS_PASSWORD',
+            revokedAt: null,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
+    });
+
+    if (!database) {
+      throw app.httpErrors.notFound('Database not found.');
+    }
+
+    const redisCredential = database.credentials[0];
+    if (!redisCredential?.secretCiphertext) {
+      throw app.httpErrors.conflict('Database password is missing.');
+    }
+
+    const password = decryptSecret(redisCredential.secretCiphertext, env.ENCRYPTION_KEY);
+    let health;
+
+    try {
+      health = await runtimeProvider.checkHealth(runtimeContainerInput(database, password));
+    } catch (error) {
+      throw app.httpErrors.badGateway(
+        error instanceof Error
+          ? `Unable to check runtime health right now: ${error.message}`
+          : 'Unable to check runtime health right now.',
+      );
+    }
+
+    const nextStatus =
+      health.status === 'ready' && health.ok ? DatabaseStatus.READY : DatabaseStatus.FAILED;
+
+    await prisma.database.update({
+      where: { id: database.id },
+      data: {
+        status: nextStatus,
+        lastHealthCheckAt: new Date(health.checkedAt),
+      },
+    });
+
+    return {
+      health: {
+        ...health,
+        databaseStatus: nextStatus,
       },
     };
   });
