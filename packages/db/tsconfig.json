@@ -5,5 +5,6 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"]
+  "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"],
+  "references": [{ "path": "../config" }]
 }
