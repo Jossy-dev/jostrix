@@ -3,12 +3,7 @@
   "compilerOptions": {
     "composite": true,
     "rootDir": ".",
-    "outDir": "dist",
-    "baseUrl": ".",
-    "paths": {
-      "@jostrix/config": ["../config/src/index.ts"],
-      "@jostrix/types": ["../types/src/index.ts"]
-    }
+    "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/generated/client/* *.*", "**/*.test.ts", "**/*.test.tsx"],
