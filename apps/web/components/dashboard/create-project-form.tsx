@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { defaultLaunchRegion, planCatalog, type PlanKey } from '@jostrix/config';
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, cn } from '@jostrix/ui';
-import { ArrowRight, Check, Copy, KeyRound, Server, Zap } from 'lucide-react';
+import { ArrowRight, Check, KeyRound, Server, Zap } from 'lucide-react';
 import { MotionSurface } from '@/components/dashboard/motion';
 import { apiRequest } from '@/lib/api';
 import {
@@ -15,7 +15,7 @@ import {
   writeProjectBootstrapState,
 } from '@/lib/project-bootstrap';
 import type { ApiKeySummary, ProjectSummary } from '@/lib/queries';
-import { copyTextToClipboard, formatCompactNumber } from '@/lib/utils';
+import { formatCompactNumber } from '@/lib/utils';
 import { toast } from 'sonner';
 
 type LaunchPlan = Exclude<PlanKey, 'enterprise'>;
@@ -95,15 +95,6 @@ export function CreateProjectForm({ compact = false }: { compact?: boolean }) {
     ],
     [selectedPlan.name, selectedRegion.label, trimmedName],
   );
-
-  async function handleCopy(value: string, label: string) {
-    try {
-      await copyTextToClipboard(value);
-      toast.success(`${label} copied`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to copy value');
-    }
-  }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -410,7 +401,7 @@ export function CreateProjectForm({ compact = false }: { compact?: boolean }) {
                 {submitting ? 'Creating project...' : 'Create project'}
                 <ArrowRight className="h-4 w-4" />
               </Button>
-              <span className="text-sm text-slate-500">JoStrix will open the project with the first credentials ready.</span>
+              <span className="text-sm text-slate-500">The project opens with the first credentials ready.</span>
             </div>
           </form>
 
@@ -433,42 +424,18 @@ export function CreateProjectForm({ compact = false }: { compact?: boolean }) {
             <Card className="border-white/10 bg-[#101925]">
               <CardHeader>
                 <CardTitle className="text-xl">You will receive</CardTitle>
-                <CardDescription>Everything needed to connect without hunting through multiple pages.</CardDescription>
+                <CardDescription>The project page shows the first credentials after creation.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3 pt-0">
                 {[
                   'API key',
                   'Secret key',
                   'REST endpoint',
-                  'Runtime password',
-                  'REST token',
                 ].map((item) => (
                   <div key={item} className="rounded-[22px] border border-white/10 bg-[#0c141d] px-4 py-3 text-sm text-slate-300">
                     {item}
                   </div>
                 ))}
-              </CardContent>
-            </Card>
-
-            <Card className="border-white/10 bg-[#101925]">
-              <CardHeader>
-                <CardTitle className="text-xl">Security note</CardTitle>
-                <CardDescription>JoStrix only reveals secrets once in the browser that created them.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4 pt-0 text-sm leading-7 text-slate-400">
-                <p>
-                  If you close the setup surface, you can still view the project and issue a fresh key later, but
-                  the original secret itself is not re-shown.
-                </p>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="gap-2"
-                  onClick={() => void handleCopy(projectScopes.join(', '), 'Default API scopes')}
-                >
-                  <Copy className="h-4 w-4" />
-                  Copy default API scopes
-                </Button>
               </CardContent>
             </Card>
           </div>

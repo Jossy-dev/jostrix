@@ -151,7 +151,7 @@ export default function ProjectDetailPage() {
       writeProjectBootstrapState(project.id, nextState);
       setBootstrapState(nextState);
       await queryClient.invalidateQueries({ queryKey: ['api-keys'] });
-      toast.success('Fresh project key created. The secret is shown once here.');
+      toast.success('New key created. Copy the secret now.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to create API key');
     } finally {
@@ -190,7 +190,7 @@ export default function ProjectDetailPage() {
     redisPreview ??
     databaseDetail?.connections.preferredConnectionStringPreview ??
     primaryDatabase?.connectionStringPreview ??
-    'Internal runtime only. JoStrix keeps the Redis-compatible engine private and exposes REST access publicly.';
+    'Internal runtime only. The Redis-compatible engine stays private and REST access is available publicly.';
   const runtimeAccess = redissPreview
     ? 'TLS endpoint + REST'
     : redisPreview
@@ -206,8 +206,6 @@ export default function ProjectDetailPage() {
   const apiKeyValue = bootstrapState?.apiKey?.prefix ?? null;
   const apiKeyPreview = bootstrapState?.apiKey?.prefix ? `${bootstrapState.apiKey.prefix}••••` : null;
   const secretValue = bootstrapState?.apiKey?.secret ?? null;
-  const redisPasswordValue = bootstrapState?.database?.redisPassword ?? null;
-  const restTokenValue = bootstrapState?.database?.restToken ?? null;
   const recentActivity = databaseDetail?.recentTasks ?? [];
 
   return (
@@ -245,7 +243,7 @@ export default function ProjectDetailPage() {
               </Button>
             </Link>
             <Button variant="secondary" className="gap-2" onClick={() => void handleIssueKey()} disabled={issuingKey || !project}>
-              {issuingKey ? 'Creating key...' : 'Create fresh key'}
+              {issuingKey ? 'Generating key...' : 'Generate new key'}
               <RefreshCw className="h-4 w-4" />
             </Button>
             {bootstrapState ? (
@@ -278,7 +276,7 @@ export default function ProjectDetailPage() {
                 icon={Server}
                 label="Runtime access"
                 value={runtimeAccess}
-                detail="JoStrix keeps the runtime on a private network and exposes only the connection surfaces configured for this host."
+                detail="The runtime stays on a private network and only the configured connection surfaces are exposed."
               />
               <ConnectionBlock
                 icon={RadioTower}
@@ -308,7 +306,7 @@ export default function ProjectDetailPage() {
                 icon={Database}
                 label="Preferred preview"
                 value={runtimeCompatibility}
-                detail="JoStrix prefers TLS when available, then falls back to private/dev TCP."
+                detail="TLS is preferred when available, then private/dev TCP."
               />
             </CardContent>
           </Card>
@@ -317,37 +315,31 @@ export default function ProjectDetailPage() {
         <MotionSurface>
           <Card className="h-full overflow-hidden border-white/10 bg-[#0c141d]">
             <CardHeader className="border-b border-white/10 pb-5">
-              <CardTitle className="text-2xl">Keys and secrets</CardTitle>
-              <CardDescription>JoStrix reveals fresh secrets once. Keep what you need, then clear them from the browser.</CardDescription>
+              <CardTitle className="text-2xl">Project keys</CardTitle>
+              <CardDescription>Secret keys are only shown once in the browser that created them.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 p-6">
               <SecureValueField
-                label="API key"
+                label="Key ID"
                 value={apiKeyValue}
                 preview={apiKeyPreview ?? undefined}
-                emptyValue="Issue a project key to connect securely."
+                emptyValue="Generate a new key to connect securely."
+                {...(apiKeyValue ? { detail: 'Identifier for this key.' } : {})}
                 onCopy={handleCopy}
+                actionLabel={issuingKey ? 'Generating...' : 'Generate new key'}
+                onAction={() => handleIssueKey()}
+                actionDisabled={issuingKey || !project}
               />
               <SecureValueField
                 label="Secret key"
                 value={secretValue}
                 preview={secretValue ? undefined : null}
                 emptyValue="Secret keys are only shown once in the browser that created them."
+                {...(secretValue ? { detail: 'Use this as your Bearer token. Copy and save it now.' } : {})}
                 onCopy={handleCopy}
-              />
-              <SecureValueField
-                label="Runtime password"
-                value={redisPasswordValue}
-                preview={databaseDetail?.redisPasswordPreview ?? undefined}
-                emptyValue="A fresh runtime password is shown immediately after setup or rotation."
-                onCopy={handleCopy}
-              />
-              <SecureValueField
-                label="REST token"
-                value={restTokenValue}
-                preview={databaseDetail?.tokenPreview ?? undefined}
-                emptyValue="A fresh REST token is shown immediately after setup or rotation."
-                onCopy={handleCopy}
+                actionLabel={issuingKey ? 'Generating...' : 'Generate new key'}
+                onAction={() => handleIssueKey()}
+                actionDisabled={issuingKey || !project}
               />
             </CardContent>
           </Card>
@@ -359,7 +351,7 @@ export default function ProjectDetailPage() {
           <Card className="h-full overflow-hidden border-white/10 bg-[#0c141d]">
             <CardHeader className="border-b border-white/10 pb-5">
               <CardTitle className="text-2xl">Project snapshot</CardTitle>
-              <CardDescription>A compact view of what was selected and what JoStrix has already provisioned.</CardDescription>
+              <CardDescription>A compact view of what was selected and what has already been provisioned.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 p-6">
               <SnapshotRow label="Launch profile" value={bootstrapState?.launchProfile.planLabel ?? 'Project plan not stored in this browser'} />
@@ -378,7 +370,7 @@ export default function ProjectDetailPage() {
           <Card className="h-full overflow-hidden border-white/10 bg-[#0c141d]">
             <CardHeader className="border-b border-white/10 pb-5">
               <CardTitle className="text-2xl">Recent activity</CardTitle>
-              <CardDescription>JoStrix will keep the latest provisioning and connection events visible here.</CardDescription>
+              <CardDescription>The latest provisioning and connection events appear here.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 p-6">
               {recentActivity.length ? (

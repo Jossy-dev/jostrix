@@ -21,6 +21,9 @@ export function SecureValueField({
   tone = 'default',
   className,
   onCopy,
+  actionLabel,
+  onAction,
+  actionDisabled = false,
 }: {
   label: string;
   value?: string | null | undefined;
@@ -30,6 +33,9 @@ export function SecureValueField({
   tone?: 'default' | 'success';
   className?: string;
   onCopy?: (value: string, label: string) => void | Promise<void>;
+  actionLabel?: string;
+  onAction?: () => void | Promise<void>;
+  actionDisabled?: boolean;
 }) {
   const [revealed, setRevealed] = useState(false);
   const resolvedValue = value?.trim() ? value : null;
@@ -76,23 +82,40 @@ export function SecureValueField({
           ) : null}
         </div>
 
-        {resolvedValue ? (
+        {resolvedValue || onAction ? (
           <div className="flex shrink-0 gap-2">
-            <Button variant="secondary" size="sm" className="gap-2" onClick={() => setRevealed((current) => !current)}>
-              {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              {revealed ? 'Hide' : 'View'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="gap-2"
-              onClick={() => {
-                void onCopy?.(resolvedValue, label);
-              }}
-            >
-              <Copy className="h-4 w-4" />
-              Copy
-            </Button>
+            {resolvedValue ? (
+              <>
+                <Button variant="secondary" size="sm" className="gap-2" onClick={() => setRevealed((current) => !current)}>
+                  {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {revealed ? 'Hide' : 'View'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="gap-2"
+                  onClick={() => {
+                    void onCopy?.(resolvedValue, label);
+                  }}
+                >
+                  <Copy className="h-4 w-4" />
+                  Copy
+                </Button>
+              </>
+            ) : null}
+            {onAction && actionLabel ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="gap-2"
+                disabled={actionDisabled}
+                onClick={() => {
+                  void onAction();
+                }}
+              >
+                {actionLabel}
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
