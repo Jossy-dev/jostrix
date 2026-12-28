@@ -111,7 +111,7 @@ cp deploy/production.env.example deploy/production.env   # fill it in once
 npm run deploy
 ```
 
-This one command installs and updates JoStrix on an Ubuntu or Debian server. See the [production runbook](docs/production-runbook.md) for requirements, administration, backups, and recovery.
+This one command installs JoStrix on an Ubuntu or Debian server and applies changed settings. After that, every push to `main` is checked, compiled and deployed by GitHub Actions. See the [production runbook](docs/production-runbook.md) for requirements, administration, backups, and recovery.
 
 ## Security notes
 

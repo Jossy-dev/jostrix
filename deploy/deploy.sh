@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compiles JoStrix on this computer and installs it on the server in deploy/production.env.
-# Safe to run again: every run updates the same installation and keeps its data and secrets.
+# Needed for the first installation and to change settings. Code changes on main install themselves,
+# see .github/workflows/release.yml. Safe to run again: every run updates the same installation and keeps its data and secrets.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -37,8 +38,7 @@ remote 'command -v rsync >/dev/null || { apt-get update -qq && apt-get install -
 step "Compiling version $version"
 artifacts="$(mktemp -d)"
 trap 'rm -rf "$artifacts"' EXIT
-docker buildx build --file deploy/Dockerfile --target artifacts --output "type=local,dest=$artifacts/build" .
-cp -R deploy/compose.yml deploy/server deploy/systemd "$artifacts/"
+bash deploy/build.sh "$artifacts"
 install -m 0600 "$config" "$artifacts/production.env"
 
 step "Sending the changed files to the server"

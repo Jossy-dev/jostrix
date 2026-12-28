@@ -118,6 +118,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
     return {
       ok: true,
       service: 'jostrix-control-api',
+      version: env.JOSTRIX_VERSION,
       timestamp: new Date().toISOString(),
     };
   });

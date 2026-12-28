@@ -27,6 +27,8 @@ function resolveTurnstileKeys(siteKey: string | undefined, secretKey: string | u
 const RawControlPlaneEnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    /** Shown by the health check, so that a deployment can tell when its version is running. */
+    JOSTRIX_VERSION: z.string().default('development'),
     DATABASE_URL: z.string().min(1),
     QUEUE_REDIS_URL: z.string().min(1),
     SUPABASE_URL: z.string().url(),

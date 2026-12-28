@@ -45,6 +45,20 @@ The same command installs the first version and every update. It:
 6. backs up the database, applies migrations, and restarts the services;
 7. waits until every health check passes and the public address answers.
 
+### Automatic deployment from GitHub
+
+After the first installation, every push to `main` deploys itself. [The workflow](../.github/workflows/release.yml) runs the checks, compiles the code, and puts the result on the `release` branch. The server looks at that branch every minute and installs a new version with the same steps as above. The workflow turns green once the public address runs the new version, and red if that takes longer than 15 minutes.
+
+GitHub stores no password or key of the server. The server reads the repository with its own read-only key, `/opt/jostrix/github_key`, listed under **Settings > Deploy keys** on GitHub. Without that key only `npm run deploy` installs updates.
+
+- Settings in `deploy/production.env` are not on GitHub. After changing them, run `npm run deploy`.
+- To install the same code again, run the workflow again.
+- To see what happened on the server: `journalctl -u jostrix-release`.
+
+Anyone who can push to `main` or `release` can run code on the server, so protect the GitHub accounts with access.
+
+### If a deployment fails
+
 It stops with an error at the first step that fails. An update restarts the control plane for a few seconds. Customer databases keep running.
 
 ## Administrators

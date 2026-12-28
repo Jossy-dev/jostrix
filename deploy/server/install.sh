@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Runs on the server as root. Called by deploy/deploy.sh with the version to install.
+# Runs on the server as root. Called with the version to install by deploy/deploy.sh and pull-release.sh.
 set -euo pipefail
 
 version="${1:?usage: install.sh <version>}"
 root=/opt/jostrix
-release="$root/release"
+release="$(cd "$(dirname "$0")/.." && pwd)"
 export DEBIAN_FRONTEND=noninteractive
 # Report services that would need a restart instead of restarting the server's other apps.
 export NEEDRESTART_MODE=l
@@ -13,6 +13,10 @@ step() { printf -- '--- %s\n' "$*"; }
 fail() { echo "error: $*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || fail "This script must run as root."
+
+# An installation from GitHub and one from a computer must not run at the same time.
+exec 9>/run/lock/jostrix-install.lock
+flock --timeout 1200 9 || fail "Another installation is still running."
 
 install_packages() {
   local missing=()
@@ -36,10 +40,15 @@ install_packages() {
 
 write_configuration() {
   step "Writing configuration"
-  install -m 0600 "$release/production.env" "$root/config.env"
+  # Releases from GitHub contain no settings, so the ones already on the server stay in place.
+  if [ -f "$release/production.env" ]; then
+    install -m 0600 "$release/production.env" "$root/config.env"
+  fi
+  [ -f "$root/config.env" ] || fail "This server has no settings yet. Run npm run deploy once first."
   install -m 0644 "$release/compose.yml" "$root/compose.yml"
   install -m 0755 "$release/server/sync-certificate.sh" "$release/server/backup.sh" \
-    "$release/server/database-backup.sh" "$root/"
+    "$release/server/database-backup.sh" "$release/server/pull-release.sh" "$root/"
+  install -m 0644 "$release/server/github_known_hosts" "$root/github_known_hosts"
   install -m 0755 "$release/server/jostrix" /usr/local/bin/jostrix
 
   # Generated once. Losing this file makes the stored database credentials unreadable.
@@ -134,7 +143,7 @@ start_services() {
     "http://127.0.0.1:4711/ready" || fail "The API is running but not ready. See: jostrix logs api"
 
   systemctl enable --now --quiet jostrix-backup.timer jostrix-database-backup.timer \
-    jostrix-certificate.timer
+    jostrix-certificate.timer jostrix-release.timer
 }
 
 remove_old_images() {

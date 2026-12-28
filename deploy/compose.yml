@@ -100,6 +100,7 @@ services:
     command: [node, apps/control-api/dist/apps/control-api/src/server.js]
     environment:
       <<: *control-plane
+      JOSTRIX_VERSION: ${JOSTRIX_VERSION}
       WEB_URL: https://${DOMAIN}
       CONTROL_API_LISTEN_PORT: '4000'
       SUPABASE_URL: ${SUPABASE_URL}
