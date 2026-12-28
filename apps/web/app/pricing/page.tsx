@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/pricing' },
   title: 'Pricing',
   description:
-    'What each JoStrix plan includes, what extra usage costs, and what happens when you reach a limit.',
+    'Compare JoStrix plans: commands, memory, bandwidth and the price of extra usage. Start free, without a card.',
 };
 
 const plans = Object.values(planCatalog);
@@ -34,10 +34,10 @@ const rows: { label: string; value: (plan: PlanPolicy) => string }[] = [
     value: (plan) =>
       plan.overagePer100kCommandsUsd
         ? `${formatExactCurrency(plan.overagePer100kCommandsUsd)} per 100K`
-        : 'Databases pause',
+        : 'With a larger plan',
   },
   { label: 'Bandwidth', value: (plan) => `${formatMegabytes(plan.monthlyBandwidthMb)} a month` },
-  { label: 'More bandwidth', value: () => 'Databases pause' },
+  { label: 'More bandwidth', value: () => 'With a larger plan' },
   { label: 'Databases', value: (plan) => formatNumber(plan.maxDatabases) },
   { label: 'Memory per database', value: (plan) => formatMegabytes(plan.databaseMemoryMb) },
   { label: 'Storage in total', value: (plan) => formatMegabytes(plan.storageMb) },
@@ -46,8 +46,9 @@ const rows: { label: string; value: (plan: PlanPolicy) => string }[] = [
     value: (plan) =>
       plan.storageOveragePerGbUsd
         ? `${formatExactCurrency(plan.storageOveragePerGbUsd)} per GB`
-        : 'Not available',
+        : 'With a larger plan',
   },
+  { label: 'Backups', value: () => 'Daily, kept for 14 days' },
   {
     label: 'REST requests per second',
     value: (plan) => `${formatNumber(plan.restRps)} per database`,
@@ -63,12 +64,12 @@ const questions = [
   },
   {
     question: 'What happens when I reach a limit?',
-    answer: `Commands and bandwidth are counted for the whole workspace. When either runs out, its databases are paused until the first day of the next month (UTC) or until you change plans. On the ${usage.name} plan extra commands are charged instead, but bandwidth is still a hard limit. Paused databases keep their data.`,
+    answer: `Your data is always kept. Commands and bandwidth are counted for the whole workspace. When either is used up, its databases pause until the first day of the next month (UTC) or until you change plans. On the ${usage.name} plan, databases keep running past the command allowance and extra commands are charged. Bandwidth has a fixed limit on every plan.`,
   },
   {
     question: 'What happens when a database is full?',
     answer:
-      'New writes fail with an error. Reading and deleting still work, and no keys are removed.',
+      'Your keys stay in place, and reading and deleting keep working. New writes return an error until you free some memory or move to a larger plan.',
   },
   {
     question: 'How do I change or cancel a plan?',

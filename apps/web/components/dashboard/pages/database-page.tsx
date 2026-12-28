@@ -188,7 +188,7 @@ export default function DatabasePage() {
             {canDelete ? (
               <SettingRow
                 title="Delete database"
-                detail="All its data is lost."
+                detail="Removes the database and its data."
                 action={
                   <Button
                     variant="danger"
@@ -229,7 +229,7 @@ export default function DatabasePage() {
           onConfirm={remove}
           onClose={() => setOpenDialog(null)}
         >
-          <p>All its data is deleted and connected apps stop working. There is no backup and no undo.</p>
+          <p>This removes the database and its data, and disconnects your apps. It cannot be undone.</p>
         </ConfirmDialog>
       ) : null}
     </div>

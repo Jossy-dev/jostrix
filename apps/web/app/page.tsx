@@ -94,14 +94,11 @@ const features = [
     href: '/docs/redis-compatibility#allowance',
   },
 ];
-const limits = [
-  ['Region', 'All databases run in Montreal, Canada.'],
-  ['Backups', 'JoStrix does not back up the data in your databases.'],
-  ['Memory', 'When a database fills up, new writes fail. Existing keys stay in place.'],
-  [
-    'Monthly allowance',
-    'Databases pause until the next month or a plan change when commands or bandwidth run out. Usage-Based bills for extra commands instead.',
-  ],
+const included = [
+  ['Daily backups', 'Every database is backed up each day, and copies are kept for 14 days.'],
+  ['Saved to disk', 'Writes are saved every second, so your data is still there after a restart.'],
+  ['Encrypted connections', 'Every connection uses TLS 1.2 or 1.3, from Redis clients and over REST.'],
+  ['Clear prices', 'Free and Fixed plans have no overage charges. You can change plans at any time.'],
 ];
 const plans = [planCatalog.free, planCatalog.usage, planCatalog.fixed];
 const free = planCatalog.free;
@@ -218,16 +215,16 @@ export default function HomePage() {
           </ul>
         </div>
       </section>
-      <section className="wrap page-section split limits">
+      <section className="wrap page-section split included">
         <div>
-          <div className="kicker">Service limits</div>
-          <h2>Before you start</h2>
-          <Link className="text-link" href="/docs/redis-compatibility">
-            Read about compatibility <ArrowRight size={17} />
+          <div className="kicker">On every plan</div>
+          <h2>We look after the server</h2>
+          <Link className="text-link" href="/security">
+            How your data is protected <ArrowRight size={17} />
           </Link>
         </div>
         <dl>
-          {limits.map(([title, text]) => (
+          {included.map(([title, text]) => (
             <div key={title}>
               <dt>{title}</dt>
               <dd>{text}</dd>

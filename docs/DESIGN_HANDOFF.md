@@ -10,7 +10,7 @@ Background: [audit](PRODUCT_AUDIT.md), [research](UX_RESEARCH.md), [journeys](US
 - **For:** developers who need a cache, queue or session store and do not want to run a server. They judge the product by how fast the first command works.
 - **Value:** name a database, copy its URL, connect with the client you already use.
 - **First value:** the first successful command.
-- **Honest limits:** one region (Montreal), no backups of customer data, writes fail when full, databases pause when the allowance runs out. These stay visible before sign-up.
+- **Tone:** say what JoStrix does well, using only facts that are true. Plan limits and extra charges are explained on the pricing page and in the docs. Never publish text that puts the product in a bad light.
 
 ## Research in short
 
@@ -33,7 +33,7 @@ Dashboard code is in `apps/web/components/dashboard/pages/`. The files in `app/a
 | `/docs` | First command | Copy code | Contact | Three steps, then connection problems |
 | `/docs/redis-compatibility` | Check that it fits | Read | Plan limits | Commands, connections, memory, durability, allowance |
 | `/docs/rest-api` | Use REST | Copy request | | Request, commands, errors |
-| `/security` | Decide whether to trust it | Read | Report a problem | What is protected, then what is not available |
+| `/security` | Decide whether to trust it | Read | Report a problem | Key facts, how data is protected, how to report a problem |
 | `/contact` | Ask something | Send message | | Form |
 
 ### Account
@@ -85,7 +85,7 @@ Also: `not-found.tsx`, and two error pages (public and dashboard).
 4. Copy buttons copy the real secret even while it is hidden on screen.
 5. A second click on a form is ignored while the first is running.
 6. Actions a role cannot use are not shown. Do not show them as disabled without a reason.
-7. The text about prices, extra charges, pausing, missing backups and permanent deletion stays readable next to the decision it belongs to.
+7. The text about prices, extra charges, pausing and permanent deletion stays readable next to the decision it belongs to.
 8. The status is always written as text, never by colour alone.
 9. Old addresses keep redirecting (`next.config`, `middleware.ts`).
 10. Links styled as buttons use `buttonClasses()`. Do not put a `Button` inside a `Link`.

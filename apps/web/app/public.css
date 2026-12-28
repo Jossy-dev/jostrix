@@ -268,7 +268,7 @@
 .closing h2,
 .faq h2 {
   font-weight: 560;
-  letter-spacing: -0.05em;
+  letter-spacing: -0.035em;
   font-size: clamp(32px, 3.3vw, 46px);
   line-height: 1.13;
 }
@@ -276,7 +276,7 @@
   margin-top: 20px;
 }
 .split p,
-.limits dd {
+.included dd {
   color: var(--copy);
   line-height: 1.7;
   margin-top: 16px;
@@ -342,17 +342,17 @@
   font-size: 15px;
   color: var(--copy);
 }
-.limits dl > div + div {
+.included dl > div + div {
   margin-top: 24px;
   border-top: 1px solid var(--line);
   padding-top: 24px;
 }
-.limits dt {
+.included dt {
   font-weight: 560;
   font-size: 18px;
   letter-spacing: -0.03em;
 }
-.limits dd {
+.included dd {
   margin-top: 6px;
 }
 .closing {
@@ -540,7 +540,7 @@
 /* Public interiors */
 .page-title {
   font-size: clamp(44px, 5.1vw, 72px);
-  letter-spacing: -0.06em;
+  letter-spacing: -0.04em;
   font-weight: 590;
   margin-top: 18px;
 }
@@ -667,29 +667,128 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.security-page,
 .contact {
   max-width: 1060px;
 }
-.security-page h1 {
-  margin-bottom: 48px;
+.security-page > header > p {
+  max-width: 620px;
+  margin-top: 24px;
+  font-size: clamp(17px, 1.38vw, 20px);
+  line-height: 1.6;
+  color: var(--copy);
 }
-.security-row {
+.security-page .page-title {
+  max-width: 15em;
+}
+.security-page h2 {
+  font-size: 24px;
+  font-weight: 580;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.security-facts {
   display: grid;
-  grid-template-columns: 1fr 2fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-block: 56px 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.security-facts > div {
+  padding: 28px;
+}
+.security-facts > div + div {
+  border-left: 1px solid var(--line);
+}
+.security-facts svg {
+  color: var(--accent);
+}
+.security-facts dt {
+  margin-top: 18px;
+  font-size: 18px;
+  font-weight: 580;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.security-facts dd {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.security-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 24px;
-  align-items: start;
-  padding-block: 32px;
-  border-block-start: 1px solid var(--line);
 }
-.security-row:last-of-type {
+.security-grid section {
+  padding: clamp(24px, 3vw, 40px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.security-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 24px;
+  border-radius: 10px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.security-grid p,
+.security-report p {
+  margin-top: 8px;
+  line-height: 1.65;
+  color: var(--copy);
+}
+.security-grid ul {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.security-grid li {
+  display: flex;
+  gap: 12px;
+  line-height: 1.5;
+  color: var(--copy);
+}
+.security-grid li svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent);
+}
+.security-report {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 24px;
+  padding: clamp(24px, 3vw, 40px);
+  border-radius: 12px;
   background: var(--inset);
-  padding: 24px;
-  border-radius: 8px;
-  border: none;
 }
-.security-row li::marker {
-  color: var(--control);
+@media (max-width: 920px) {
+  .security-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .security-facts > div {
+    padding: 22px;
+  }
+  .security-facts > div:nth-child(3) {
+    border-left: none;
+  }
+  .security-facts > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 767px) {
+  .security-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .contact .panel-content {
   padding: clamp(20px, 3vw, 36px);
@@ -763,11 +862,6 @@
   }
 }
 @media (max-width: 767px) {
-  .security-row {
-    grid-template-columns: 1fr;
-    gap: 16px;
-    padding-block: 24px;
-  }
   .auth-layout {
     padding-block: 28px;
   }

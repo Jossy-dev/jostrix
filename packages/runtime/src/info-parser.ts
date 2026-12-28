@@ -1,6 +1,6 @@
 import type { RuntimeStats } from './types.js';
 
-/** Connection setup and housekeeping commands that customers are not metered for. */
+/** Connection setup, housekeeping and backup commands that customers are not metered for. */
 const unmeteredCommands = new Set([
   'acl',
   'auth',
@@ -10,9 +10,12 @@ const unmeteredCommands = new Set([
   'info',
   'latency',
   'ping',
+  'psync',
   'quit',
+  'replconf',
   'reset',
   'select',
+  'sync',
 ]);
 
 function parseInfoFields(info: string) {
@@ -81,7 +84,12 @@ export function parseRuntimeStats(info: string): RuntimeStats {
     runId: fields.get('run_id') ?? '',
     commands,
     busyMicros,
-    networkBytes: numberField('total_net_input_bytes') + numberField('total_net_output_bytes'),
+    // The engine's totals include the daily backup, which it sends as replication traffic.
+    networkBytes:
+      numberField('total_net_input_bytes') +
+      numberField('total_net_output_bytes') -
+      numberField('total_net_repl_input_bytes') -
+      numberField('total_net_repl_output_bytes'),
     samplingBytes: Buffer.byteLength(info),
     // An empty database still reports some internal memory, which is not customer data.
     usedMemoryBytes: hasKeys ? numberField('used_memory_dataset') : 0,

@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/docs/redis-compatibility' },
   title: 'Redis compatibility and limits',
   description:
-    'Which commands work, how data is stored, and what happens when a database reaches a limit.',
+    'Which commands you can use, how your data is saved and backed up, and how plan limits work.',
 };
 
 export default function RedisCompatibilityPage() {
@@ -14,10 +14,10 @@ export default function RedisCompatibilityPage() {
       <DocsSection id="commands" title="Commands">
         <p>
           Databases run Valkey 8, which speaks the Redis protocol, so standard Redis clients work
-          without changes. Commands for server administration, such as{' '}
+          without changes. JoStrix manages the server for you, so administration commands such as{' '}
           <InlineCode>CONFIG</InlineCode>, <InlineCode>ACL</InlineCode> and{' '}
-          <InlineCode>SHUTDOWN</InlineCode>, are turned off. Redis modules such as RedisJSON and
-          RediSearch are not included.
+          <InlineCode>SHUTDOWN</InlineCode> are reserved for us. Databases run the core Valkey
+          commands, without add-on modules such as RedisJSON or RediSearch.
         </p>
       </DocsSection>
       <DocsSection id="connections" title="Connections">
@@ -30,15 +30,16 @@ export default function RedisCompatibilityPage() {
       <DocsSection id="memory" title="Memory">
         <p>
           Each database has a fixed amount of memory that depends on your plan. When it is full,
-          writes fail with an <InlineCode>OOM</InlineCode> error and nothing is removed. For a
-          cache, set an expiry on every key.
+          your existing keys stay in place, and new writes return an <InlineCode>OOM</InlineCode>{' '}
+          error until there is room. For a cache, set an expiry on every key.
         </p>
       </DocsSection>
       <DocsSection id="durability" title="Durability and backups">
+        <p>Writes are saved to disk every second, so your data is still there after a restart.</p>
         <p>
-          Writes are saved to disk every second, so a crash can lose about the last second. We do
-          not keep backups of the data in your databases. Keep a copy of anything you cannot
-          recreate.
+          Every database is also backed up once a day. Each copy is checked and kept for 14 days,
+          then deleted. To restore one, <DocsLink href="/contact">contact us</DocsLink> with the
+          name of the database and the date.
         </p>
       </DocsSection>
       <DocsSection id="allowance" title="Monthly allowance">
@@ -48,9 +49,9 @@ export default function RedisCompatibilityPage() {
           commands in a month. A longer polling interval lowers this.
         </p>
         <p>
-          When the allowance is used up, the databases in the workspace are paused until the first
-          day of the next month (UTC) or a plan change. On the Usage-Based plan, extra commands are
-          charged instead. Paused databases keep their data.{' '}
+          Your data is always kept. When the allowance is used up, the databases in the workspace
+          pause until the first day of the next month (UTC) or until you change plans. On the
+          Usage-Based plan they keep running, and extra commands are charged.{' '}
           <DocsLink href="/pricing">Limits for each plan</DocsLink>
         </p>
       </DocsSection>

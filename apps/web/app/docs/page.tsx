@@ -37,11 +37,11 @@ export default function QuickstartPage() {
         <p>The database page has this code with your own values filled in.</p>
         <Snippets label="Ways to connect" snippets={snippets} />
         <p>
-          The address starts with <InlineCode>rediss://</InlineCode>, with two s, because
-          connections are encrypted. Unencrypted connections are refused.
+          The address starts with <InlineCode>rediss://</InlineCode>, with two s, because every
+          connection is encrypted.
         </p>
       </DocsSection>
-      <DocsSection id="problems" title="If it does not connect">
+      <DocsSection id="problems" title="Connection help">
         <ul className="list-disc space-y-2 pl-5">
           <li>
             A timeout or a closed connection often means that the address starts with{' '}

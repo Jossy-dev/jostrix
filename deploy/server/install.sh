@@ -38,7 +38,8 @@ write_configuration() {
   step "Writing configuration"
   install -m 0600 "$release/production.env" "$root/config.env"
   install -m 0644 "$release/compose.yml" "$root/compose.yml"
-  install -m 0755 "$release/server/sync-certificate.sh" "$release/server/backup.sh" "$root/"
+  install -m 0755 "$release/server/sync-certificate.sh" "$release/server/backup.sh" \
+    "$release/server/database-backup.sh" "$root/"
   install -m 0755 "$release/server/jostrix" /usr/local/bin/jostrix
 
   # Generated once. Losing this file makes the stored database credentials unreadable.
@@ -132,7 +133,8 @@ start_services() {
   curl --fail --silent --output /dev/null --retry 10 --retry-delay 2 --retry-all-errors \
     "http://127.0.0.1:4711/ready" || fail "The API is running but not ready. See: jostrix logs api"
 
-  systemctl enable --now --quiet jostrix-backup.timer jostrix-certificate.timer
+  systemctl enable --now --quiet jostrix-backup.timer jostrix-database-backup.timer \
+    jostrix-certificate.timer
 }
 
 remove_old_images() {

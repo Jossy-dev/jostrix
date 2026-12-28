@@ -96,6 +96,7 @@ Everything lives in `/opt/jostrix`:
 | `config.env` | Copy of `deploy/production.env` |
 | `secrets.env` | Generated once. **Keep a copy somewhere safe**: without `ENCRYPTION_KEY`, stored database credentials cannot be read |
 | `backups/` | Nightly control-plane backups, last 14 kept |
+| `backups/databases/<id>/` | Daily backups of each customer database, kept for 14 days |
 | `tls/` | Certificate used by the customer databases, refreshed hourly from Caddy |
 
 ## Smoke test
@@ -129,7 +130,18 @@ gunzip -c /opt/jostrix/backups/<file>.sql.gz | jostrix exec -T postgres psql --u
 jostrix up --detach --wait
 ```
 
-**Customer data** is stored in Docker volumes named `jostrix-data-<database id>` and written to disk every second. It is not part of the nightly backup, and backups stay on the same server, so also enable snapshots at your hosting provider.
+**Customer data** is stored in Docker volumes named `jostrix-data-<database id>` and written to disk every second. A timer backs up every running database at 04:10 UTC. Each copy is checked before it is stored, and a failure sends a notification when `NTFY_TOPIC_URL` is set. Copies of deleted databases expire after 14 days too.
+
+```bash
+/opt/jostrix/database-backup.sh list                           # saved copies
+/opt/jostrix/database-backup.sh run                            # back up everything now
+/opt/jostrix/database-backup.sh restore <database id> <file>   # put a copy back
+journalctl -u jostrix-database-backup                          # results of past runs
+```
+
+A restore replaces all data in that database and disconnects its apps for a few seconds. It saves the current data first, and puts it back if the chosen copy does not start.
+
+Backups stay on the same server, so also enable snapshots at your hosting provider.
 
 ## Security model
 

@@ -138,17 +138,16 @@ With Docker running, this also tests provisioning against real Valkey containers
 RUNTIME_DOCKER_TESTS=1 npm test --workspace @jostrix/runtime
 ```
 
-## Known limitations
+## Operating notes
 
-- Everything runs on one server. There is no failover, and no placement across several hosts.
-- Paid plans can be bought once Stripe is configured, see the [runbook](docs/production-runbook.md#payments). Until then customers are sent to the contact form and an administrator changes the plan in Service admin.
-- Usage above the Usage-Based allowance is shown as an estimate but not charged automatically.
-- Customer databases are not backed up or snapshotted yet.
-- Team invites and switching between organizations are not available in the UI.
+- JoStrix runs on a single server and is designed to share it safely with other applications.
+- Every customer database is backed up daily. See the [runbook](docs/production-runbook.md#recovery) for restores.
+- Paid plans are sold through Stripe once it is [configured](docs/production-runbook.md#payments). Until then, plan requests arrive through the contact form and an administrator applies them in Service admin.
+- Usage above the Usage-Based allowance is shown to customers as an estimate.
 
 ## Roadmap
 
 1. Report overage to Stripe, so that extra usage is charged
-2. Off-server backups, including customer data
+2. Copies of the backups on a second server
 3. Team invites and organization switching
 4. More than one database host

@@ -13,11 +13,11 @@ Related: [UX research](UX_RESEARCH.md), [journeys](USER_JOURNEYS.md), [test resu
 | O1 | P1 | Paid plans cannot be bought in production: no Stripe settings in `deploy/production.env` | Needs your Stripe account. Steps are in the [runbook](production-runbook.md#payments). Until then customers see "Contact us" and an administrator changes the plan |
 | O2 | P1 | The pricing page promises charges above the Usage-Based allowance, but nothing sends that usage to Stripe | A billing decision. Until it is built, that extra usage is free or invoiced by hand |
 | O3 | P1 | Checkout, subscription changes and cancellation have never run against Stripe | Needs Stripe test keys. Covered by automated tests with a stand-in |
-| O4 | P1 | Customer data is not backed up | Known limit. Now stated on the home page, in the docs and on the security page |
+| O4 | P2 | Backups are stored on the same server | Customer databases are now backed up daily, with a tested restore. A second location is the next step |
 | O5 | P2 | No terms of service or privacy policy | Legal text that has to come from you. Needed before charging people |
 | O6 | P2 | No team invites, although roles exist and are enforced | A new feature. The empty Team page was removed |
 | O7 | P2 | Customers cannot close their account or change their email themselves | Settings points to the contact form |
-| O8 | P3 | No two-factor sign-in and no IP allowlist | Stated on the security page. The database has unused tables for the allowlist |
+| O8 | P3 | No two-factor sign-in and no IP allowlist | The database has unused tables for the allowlist |
 | O9 | P3 | `STRIPE_FREE_PLAN_PRICE_ID` is accepted but never used | Harmless |
 
 ## Fixed and verified
