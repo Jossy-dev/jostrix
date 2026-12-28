@@ -17,6 +17,7 @@ import { buttonClasses } from '@jostrix/ui';
 import { AuthLinkRedirect } from '@/components/forms/auth-link-redirect';
 import { PublicShell } from '@/components/layout/public-shell';
 import { Engine } from '@/components/marketing/engine';
+import { UseCases, CommandBudget } from '@/components/marketing/interactive-examples';
 import { Snippets } from '@/components/dashboard/snippets';
 import { planPrice } from '@/components/plans/plan-facts';
 import { formatCompactNumber, formatMegabytes } from '@/lib/utils';
@@ -97,8 +98,14 @@ const features = [
 const included = [
   ['Daily backups', 'Every database is backed up each day, and copies are kept for 14 days.'],
   ['Saved to disk', 'Writes are saved every second, so your data is still there after a restart.'],
-  ['Encrypted connections', 'Every connection uses TLS 1.2 or 1.3, from Redis clients and over REST.'],
-  ['Clear prices', 'Free and Fixed plans have no overage charges. You can change plans at any time.'],
+  [
+    'Encrypted connections',
+    'Every connection uses TLS 1.2 or 1.3, from Redis clients and over REST.',
+  ],
+  [
+    'Clear prices',
+    'Free and Fixed plans have no overage charges. You can change plans at any time.',
+  ],
 ];
 const plans = [planCatalog.free, planCatalog.usage, planCatalog.fixed];
 const free = planCatalog.free;
@@ -174,6 +181,7 @@ export default function HomePage() {
           ))}
         </div>
       </section>
+      <UseCases />
       <section className="wrap page-section split demo">
         <div>
           <div className="kicker">Quickstart</div>
@@ -193,6 +201,7 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+      <CommandBudget allowance={free.monthlyCommands} />
       <section className="pricing-band">
         <div className="wrap page-section">
           <div className="flex flex-wrap items-center justify-between gap-3">
