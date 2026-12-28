@@ -1,0 +1,7 @@
+[Unit]
+Description=Give renewed certificates to JoStrix databases
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/jostrix/sync-certificate.sh

@@ -1,0 +1,23 @@
+# Written by the JoStrix deploy. Changes made here are replaced on the next deploy.
+__DOMAIN__ {
+	encode zstd gzip
+	request_body {
+		max_size 5MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	handle_path /api/* {
+		reverse_proxy 127.0.0.1:4711
+	}
+	handle {
+		reverse_proxy 127.0.0.1:4710
+	}
+}
+
+www.__DOMAIN__ {
+	redir https://__DOMAIN__{uri} permanent
+}

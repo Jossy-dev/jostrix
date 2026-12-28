@@ -1,0 +1,11 @@
+[Unit]
+Description=Install the newest JoStrix release from GitHub
+After=docker.service network-online.target
+Wants=network-online.target
+# Without this key, releases are only installed by `npm run deploy`.
+ConditionPathExists=/opt/jostrix/github_key
+
+[Service]
+Type=oneshot
+ExecStart=/opt/jostrix/pull-release.sh
+TimeoutStartSec=30min

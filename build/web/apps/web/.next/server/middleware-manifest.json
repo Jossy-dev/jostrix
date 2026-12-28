@@ -1,0 +1,72 @@
+{
+  "version": 3,
+  "middleware": {
+    "/": {
+      "files": [
+        "server/edge-runtime-webpack.js",
+        "server/middleware.js"
+      ],
+      "name": "middleware",
+      "page": "/",
+      "matchers": [
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/app(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/app/:path*"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/login(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/login"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/signup(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/signup"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/projects(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/projects/:path*"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/databases(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/databases/:path*"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/usage(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/usage"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/billing(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/billing"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/api-keys(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/api-keys"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/team(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/team"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/settings(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/settings"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/audit-logs(\\.json)?[\\/#\\?]?$",
+          "originalSource": "/audit-logs"
+        }
+      ],
+      "wasm": [],
+      "assets": [],
+      "env": {
+        "__NEXT_BUILD_ID": "IEIsM5bx1B-6Lc2Tmc5TQ",
+        "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY": "KADW1qxU6v5VawUZIrNIbXv5BnrKaegPoBw/e/XTEZ4=",
+        "__NEXT_PREVIEW_MODE_ID": "ceafa5218f5d6ee44de26e06de029f87",
+        "__NEXT_PREVIEW_MODE_SIGNING_KEY": "c3a56b001079f33cfd3de0e4916e6152b581f3bffae4db8e9521b4dd369ef6dc",
+        "__NEXT_PREVIEW_MODE_ENCRYPTION_KEY": "df25a41f541da7557f8e584b303c627ec52c35616807f7f16df97f70f9623310"
+      }
+    }
+  },
+  "functions": {},
+  "sortedMiddleware": [
+    "/"
+  ]
+}

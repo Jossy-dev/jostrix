@@ -1,0 +1,62 @@
+{
+  "name": "jostrix",
+  "version": "0.1.0",
+  "private": true,
+  "description": "JoStrix managed Redis/Valkey platform monorepo",
+  "workspaces": [
+    "packages/tsconfig",
+    "packages/eslint-config",
+    "packages/config",
+    "packages/types",
+    "packages/db",
+    "packages/runtime",
+    "packages/ui",
+    "packages/sdk-js",
+    "apps/control-api",
+    "apps/control-worker",
+    "apps/runtime-agent",
+    "apps/web"
+  ],
+  "scripts": {
+    "predev": "node scripts/db-prepare.mjs",
+    "dev": "concurrently --kill-others-on-fail -n control-api,control-worker,runtime-agent,web -c cyan,magenta,yellow,green \"npm run dev --workspace @jostrix/control-api\" \"npm run dev --workspace @jostrix/control-worker\" \"npm run dev --workspace @jostrix/runtime-agent\" \"npm run dev --workspace @jostrix/web\"",
+    "dev:reset": "node scripts/dev-reset.mjs",
+    "dev:fresh": "npm run dev:reset && npm run dev",
+    "db:prepare": "node scripts/db-prepare.mjs",
+    "db:setup": "node scripts/db-setup.mjs",
+    "build:control-api": "npm run prisma:generate --workspace @jostrix/db && tsc -b packages/config packages/types packages/db packages/runtime apps/control-api",
+    "build:control-worker": "npm run prisma:generate --workspace @jostrix/db && tsc -b packages/config packages/types packages/db packages/runtime apps/control-worker",
+    "build:runtime-agent": "tsc -b packages/config packages/runtime apps/runtime-agent",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "format": "prettier --write .",
+    "prisma:generate": "npm run prisma:generate --workspace @jostrix/db",
+    "prisma:bootstrap": "npm run prisma:bootstrap --workspace @jostrix/db",
+    "prisma:migrate": "npm run prisma:migrate --workspace @jostrix/db",
+    "prisma:migrate:deploy": "npm run prisma:migrate:deploy --workspace @jostrix/db",
+    "prisma:push": "npm run prisma:push --workspace @jostrix/db",
+    "smoke:e2e": "node scripts/smoke-e2e.mjs",
+    "deploy": "bash deploy/deploy.sh"
+  },
+  "engines": {
+    "node": "20.x"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "@types/node": "^22.13.10",
+    "@typescript-eslint/eslint-plugin": "^8.24.0",
+    "@typescript-eslint/parser": "^8.24.0",
+    "@vitest/coverage-v8": "^3.0.7",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.21.0",
+    "eslint-config-prettier": "^10.0.1",
+    "ioredis": "^5.4.2",
+    "prettier": "^3.5.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.24.0",
+    "vitest": "^3.0.7"
+  }
+}

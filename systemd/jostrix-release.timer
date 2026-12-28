@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new JoStrix release every minute
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

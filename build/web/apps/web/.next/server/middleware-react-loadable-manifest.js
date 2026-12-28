@@ -1,0 +1,1 @@
+self.__REACT_LOADABLE_MANIFEST='{"components/dashboard/copy-button.tsx -> sonner":{"id":69885,"files":["static/chunks/9885-503ec3e1248032a2.js"]}}';

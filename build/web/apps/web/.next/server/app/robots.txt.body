@@ -1,0 +1,7 @@
+User-Agent: *
+Allow: /
+Disallow: /api/
+Disallow: /app/
+Disallow: /app$
+
+Sitemap: https://jostrix.com/sitemap.xml

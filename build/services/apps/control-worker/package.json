@@ -1,0 +1,25 @@
+{
+  "name": "@jostrix/control-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/apps/control-worker/src/index.js",
+  "types": "dist/apps/control-worker/src/index.d.ts",
+  "scripts": {
+    "dev": "node --watch --import tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/apps/control-worker/src/index.js",
+    "lint": "eslint src --ext .ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@jostrix/config": "0.1.0",
+    "@jostrix/db": "0.1.0",
+    "@jostrix/runtime": "0.1.0",
+    "bullmq": "^5.41.4",
+    "ioredis": "^5.4.2",
+    "pino": "^9.6.0",
+    "pino-pretty": "^13.0.0"
+  }
+}

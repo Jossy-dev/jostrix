@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up the JoStrix customer databases
+After=docker.service
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/opt/jostrix/database-backup.sh run
