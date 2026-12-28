@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { defaultLaunchRegion, formatRegionLabel } from './regions.js';
 
 describe('regions', () => {
-  it('normalizes the default Contabo EU region to EU (Frankfurt)', () => {
+  it('uses the full name of the default region', () => {
     expect(
       formatRegionLabel({
         code: defaultLaunchRegion.code,
-        name: 'Frankfurt',
+        name: defaultLaunchRegion.city,
       }),
     ).toBe(defaultLaunchRegion.name);
   });

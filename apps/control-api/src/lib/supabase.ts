@@ -1,6 +1,9 @@
 import {
   AuthApiError,
+  type AuthError,
   createClient,
+  isAuthError,
+  isAuthRetryableFetchError,
   type Session,
   type SupabaseClient,
   type User,
@@ -20,25 +23,25 @@ const authClientConfig = {
   },
 } as const;
 
-export type SupabaseAuthUserProfile = {
+export interface SupabaseAuthUserProfile {
   id: string;
   email: string;
   emailNormalized: string;
   name: string;
   organizationName?: string | undefined;
   emailVerifiedAt: Date | null;
-};
+}
 
-export type SupabaseSessionSnapshot = {
+export interface SupabaseSessionSnapshot {
   accessToken: string;
   refreshToken: string;
   expiresAt: Date | null;
-};
+}
 
-export type SupabaseAuthResult = {
+export interface SupabaseAuthResult {
   user: SupabaseAuthUserProfile;
   session: SupabaseSessionSnapshot | null;
-};
+}
 
 export class SupabaseAuthServiceError extends Error {
   constructor(
@@ -46,7 +49,11 @@ export class SupabaseAuthServiceError extends Error {
     public readonly statusCode = 400,
   ) {
     super(message);
+    this.name = 'AuthError';
   }
+
+  /** Supabase messages are written for end users, so the API may show them. */
+  readonly expose = true;
 }
 
 function createPublicClient() {
@@ -74,7 +81,23 @@ function fallbackNameFromEmail(email: string) {
     .join(' ');
 }
 
+/** Replaces the Supabase messages that do not tell a customer what to do next. */
+const friendlyMessages: Record<string, string> = {
+  over_email_send_rate_limit: 'We just sent an email to this address. Wait a minute before asking for another.',
+  over_request_rate_limit: 'Too many attempts. Wait a minute and try again.',
+  same_password: 'This is already your password. Choose a different one.',
+};
+
 function mapAuthError(error: AuthApiError | Error | null, fallbackMessage: string, statusCode = 400): never {
+  if (isAuthRetryableFetchError(error)) {
+    throw new SupabaseAuthServiceError('The sign-in service is temporarily unavailable.', 503);
+  }
+
+  const friendlyMessage = isAuthError(error) && error.code ? friendlyMessages[error.code] : undefined;
+  if (isAuthError(error) && friendlyMessage) {
+    throw new SupabaseAuthServiceError(friendlyMessage, error.status ?? statusCode);
+  }
+
   if (error instanceof AuthApiError) {
     throw new SupabaseAuthServiceError(error.message || fallbackMessage, error.status || statusCode);
   }
@@ -84,6 +107,14 @@ function mapAuthError(error: AuthApiError | Error | null, fallbackMessage: strin
   }
 
   throw new SupabaseAuthServiceError(fallbackMessage, statusCode);
+}
+
+function mapEmailError(error: AuthError): never {
+  const failedToSend = error instanceof AuthApiError && error.status >= 500;
+  if (failedToSend) {
+    throw new SupabaseAuthServiceError('We could not send the email. Please try again in a few minutes.', 503);
+  }
+  mapAuthError(error, 'We could not send the email.');
 }
 
 function resolveMetadataValue(
@@ -173,7 +204,16 @@ export async function signUpWithEmailPassword(input: {
   });
 
   if (error || !data.user) {
-    mapAuthError(error, 'Unable to create your Supabase account.');
+    mapAuthError(error, 'Unable to create your account.');
+  }
+
+  // For an address that is already registered Supabase answers with a made-up user instead of
+  // an error. Storing that user would lock the real owner out of JoStrix.
+  if (data.user.identities?.length === 0) {
+    throw new SupabaseAuthServiceError(
+      'An account with that email already exists. Sign in, or reset your password.',
+      409,
+    );
   }
 
   return mapAuthResult(data.user, data.session);
@@ -185,6 +225,14 @@ export async function signInWithEmailPassword(input: { email: string; password: 
     email: normalizeEmail(input.email),
     password: input.password,
   });
+
+  if (error instanceof AuthApiError && error.code === 'email_not_confirmed') {
+    throw new SupabaseAuthServiceError('Confirm your email address first. Check your inbox for the link.', 403);
+  }
+
+  if (isAuthRetryableFetchError(error)) {
+    throw new SupabaseAuthServiceError('The sign-in service is temporarily unavailable.', 503);
+  }
 
   if (error || !data.user || !data.session) {
     throw new SupabaseAuthServiceError('Invalid email or password.', 401);
@@ -242,14 +290,25 @@ export async function sendPasswordResetEmail(input: { email: string; redirectTo:
   });
 
   if (error) {
-    mapAuthError(error, 'Unable to start the password reset flow.');
+    mapEmailError(error);
+  }
+}
+
+export async function resendVerificationEmail(input: { email: string; redirectTo: string }) {
+  const { error } = await createPublicClient().auth.resend({
+    type: 'signup',
+    email: normalizeEmail(input.email),
+    options: { emailRedirectTo: input.redirectTo },
+  });
+
+  if (error) {
+    mapEmailError(error);
   }
 }
 
 export async function verifyOtpToken(input: {
   tokenHash: string;
   type: SupabaseOtpType;
-  fallbackMessage?: string;
 }) {
   const client = createPublicClient();
   const { data, error } = await client.auth.verifyOtp({
@@ -258,67 +317,62 @@ export async function verifyOtpToken(input: {
   });
 
   if (error || !data.user) {
-    mapAuthError(error, input.fallbackMessage ?? 'The link is invalid or has expired.');
+    mapAuthError(error, 'The link is invalid or has expired.');
   }
 
   return mapAuthResult(data.user, data.session);
 }
 
-export async function updatePasswordWithRecovery(input: {
-  tokenHash: string;
-  type: SupabaseOtpType;
-  password: string;
-}) {
-  const client = createPublicClient();
-  const verified = await verifyOtpToken({
-    tokenHash: input.tokenHash,
-    type: input.type,
-    fallbackMessage: 'The recovery link is invalid or has expired.',
-  });
-
-  if (!verified.session) {
-    throw new SupabaseAuthServiceError('A recovery session could not be established.', 400);
-  }
-
-  await setSessionFromTokens(client, verified.session);
-
-  const { data, error } = await client.auth.updateUser({
-    password: input.password,
-  });
-
-  if (error || !data.user) {
-    mapAuthError(error, 'Unable to update the password for this account.');
-  }
-
-  return {
-    user: mapUser(data.user),
-    session: verified.session,
-  } satisfies SupabaseAuthResult;
+function isRejected(error: unknown): error is SupabaseAuthServiceError {
+  return error instanceof SupabaseAuthServiceError && error.statusCode < 500 && error.statusCode !== 429;
 }
 
-export async function updatePasswordWithSessionTokens(input: {
+/** Answers 401 for a dead link, so the web app can tell it apart from a rejected password. */
+async function openRecoverySession(open: () => Promise<SupabaseAuthResult>) {
+  const session = await open().then(
+    (result) => result.session,
+    (error: unknown) => {
+      if (isRejected(error)) {
+        return null;
+      }
+      throw error;
+    },
+  );
+
+  if (!session) {
+    throw new SupabaseAuthServiceError('This reset link has expired or was already used.', 401);
+  }
+  return session;
+}
+
+/** A link works only once, so this session is what lets someone retry a rejected password. */
+export function startPasswordRecovery(tokenHash: string) {
+  return openRecoverySession(() => verifyOtpToken({ tokenHash, type: 'recovery' }));
+}
+
+export async function updatePassword(input: {
   accessToken: string;
   refreshToken: string;
   password: string;
-}) {
+}): Promise<SupabaseAuthResult> {
   const client = createPublicClient();
-  const session = await setSessionFromTokens(client, {
-    accessToken: input.accessToken,
-    refreshToken: input.refreshToken,
-  });
-
-  const { data, error } = await client.auth.updateUser({
-    password: input.password,
-  });
+  const session = await openRecoverySession(() => setSessionFromTokens(client, input));
+  const { data, error } = await client.auth.updateUser({ password: input.password });
 
   if (error || !data.user) {
     mapAuthError(error, 'Unable to update the password for this account.');
   }
 
-  return {
-    user: mapUser(data.user),
-    session: session.session,
-  } satisfies SupabaseAuthResult;
+  return { user: mapUser(data.user), session };
+}
+
+export async function updateUserName(input: { accessToken: string; refreshToken: string; name: string }) {
+  const client = createPublicClient();
+  await setSessionFromTokens(client, input);
+  const { error } = await client.auth.updateUser({ data: { name: input.name } });
+  if (error) {
+    mapAuthError(error, 'Unable to change your name.');
+  }
 }
 
 export async function signOutSession(tokens: { accessToken: string; refreshToken: string }) {

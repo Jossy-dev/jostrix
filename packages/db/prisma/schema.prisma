@@ -24,6 +24,11 @@ enum DatabaseStatus {
   PAUSED
 }
 
+enum SuspensionReason {
+  QUOTA
+  ADMIN
+}
+
 enum DatabaseEngine {
   REDIS
   VALKEY
@@ -76,6 +81,7 @@ model User {
   passwordHash       String?
   emailVerifiedAt    DateTime?
   lastLoginAt        DateTime?
+  disabledAt         DateTime?
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
   memberships        Membership[]
@@ -209,7 +215,9 @@ model Database {
   slug                 String
   engine               DatabaseEngine
   status               DatabaseStatus        @default(PROVISIONING)
+  suspensionReason     SuspensionReason?
   provider             ProvisioningProvider
+  memoryMb             Int                   @default(64)
   endpointHost         String?
   endpointPort         Int?
   tlsEndpointHost      String?
@@ -217,6 +225,7 @@ model Database {
   internalHost         String?
   internalPort         Int?
   restPathToken        String                @default(cuid())
+  usagePeriodStart     DateTime              @default(now())
   commandCountMonth    Int                   @default(0)
   bandwidthUsageMb     Float                 @default(0)
   storageUsageMb       Float                 @default(0)
@@ -236,12 +245,15 @@ model Database {
   credentials          DatabaseCredential[]
   usageEvents          UsageEvent[]
   usageRollups         UsageRollup[]
+  usageCursor          UsageCursor?
   tasks                ProvisioningTask[]
   snapshots            BackupSnapshot[]
   allowlistEntries     IPAllowlistEntry[]
   auditLogs            AuditLog[]
 
   @@unique([projectId, slug])
+  @@index([organizationId, deletedAt])
+  @@index([hostId, deletedAt])
 }
 
 model DatabaseCredential {
@@ -277,6 +289,7 @@ model APIKey {
   user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, revokedAt])
+  @@index([secretHash])
 }
 
 model UsageEvent {
@@ -307,6 +320,17 @@ model UsageRollup {
   database       Database      @relation(fields: [databaseId], references: [id], onDelete: Cascade)
 
   @@unique([databaseId, bucketStart, bucketSize])
+}
+
+/// The engine counters seen by the last usage sample, used to compute the next delta.
+model UsageCursor {
+  databaseId   String   @id
+  runId        String
+  commands     BigInt
+  busyMicros   BigInt
+  networkBytes BigInt
+  sampledAt    DateTime
+  database     Database @relation(fields: [databaseId], references: [id], onDelete: Cascade)
 }
 
 model BillingAccount {
@@ -400,6 +424,7 @@ model ProvisioningTask {
   database       Database               @relation(fields: [databaseId], references: [id], onDelete: Cascade)
 
   @@index([databaseId, status])
+  @@index([status, createdAt])
 }
 
 model BackupSnapshot {
@@ -455,4 +480,18 @@ model PasswordResetToken {
   expiresAt  DateTime
   createdAt  DateTime  @default(now())
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Sent through the public contact form and answered from the admin page.
+model ContactMessage {
+  id         String    @id @default(cuid())
+  name       String
+  email      String
+  company    String?
+  message    String
+  /// Null while the message still needs an answer.
+  resolvedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([resolvedAt, createdAt])
 }

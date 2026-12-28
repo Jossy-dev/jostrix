@@ -1,4 +1,91 @@
 import { parseArgs } from 'node:util';
+import { Redis } from 'ioredis';
+
+class Session {
+  constructor(baseUrl) {
+    this.baseUrl = baseUrl;
+    this.cookies = new Map();
+  }
+
+  async request(pathname, { method = 'GET', json, bearerToken } = {}) {
+    const headers = new Headers();
+    headers.set('accept', 'application/json');
+
+    if (json !== undefined) {
+      headers.set('content-type', 'application/json');
+    }
+
+    const cookieHeader = this.cookieHeader();
+    if (cookieHeader) {
+      headers.set('cookie', cookieHeader);
+    }
+
+    if (bearerToken) {
+      headers.set('authorization', `Bearer ${bearerToken}`);
+    }
+
+    if (this.requiresCsrf(method)) {
+      const csrfToken = this.cookies.get('jostrix_csrf');
+      if (csrfToken) {
+        headers.set('x-csrf-token', csrfToken);
+      }
+    }
+
+    const response = await fetch(new URL(`${this.baseUrl.pathname.replace(/\/$/, '')}${pathname}`, this.baseUrl), {
+      method,
+      headers,
+      body: json !== undefined ? JSON.stringify(json) : undefined,
+      redirect: 'manual',
+    });
+
+    this.captureCookies(response);
+    return response;
+  }
+
+  captureCookies(response) {
+    const setCookies =
+      typeof response.headers.getSetCookie === 'function'
+        ? response.headers.getSetCookie()
+        : response.headers.get('set-cookie')
+          ? [response.headers.get('set-cookie')]
+          : [];
+
+    for (const header of setCookies) {
+      if (!header) {
+        continue;
+      }
+
+      const [cookiePair] = header.split(';');
+      const separatorIndex = cookiePair.indexOf('=');
+      if (separatorIndex === -1) {
+        continue;
+      }
+
+      const name = cookiePair.slice(0, separatorIndex).trim();
+      const value = cookiePair.slice(separatorIndex + 1).trim();
+
+      if (!name) {
+        continue;
+      }
+
+      if (value === '') {
+        this.cookies.delete(name);
+      } else {
+        this.cookies.set(name, value);
+      }
+    }
+  }
+
+  cookieHeader() {
+    return Array.from(this.cookies.entries())
+      .map(([name, value]) => `${name}=${value}`)
+      .join('; ');
+  }
+
+  requiresCsrf(method) {
+    return !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+  }
+}
 
 const { values } = parseArgs({
   options: {
@@ -25,7 +112,7 @@ const config = {
   email: values.email ?? process.env.SMOKE_EMAIL,
   password: values.password ?? process.env.SMOKE_PASSWORD,
   name: values.name ?? process.env.SMOKE_NAME ?? `Smoke ${new Date().toISOString().slice(0, 19)}`,
-  region: values.region ?? process.env.SMOKE_REGION ?? 'eu-central-1',
+  region: values.region ?? process.env.SMOKE_REGION ?? 'ca-east-1',
   engine: values.engine ?? process.env.SMOKE_ENGINE ?? 'REDIS',
   organization: values.organization ?? process.env.SMOKE_ORGANIZATION ?? 'JoStrix Smoke',
 };
@@ -44,6 +131,7 @@ const session = new Session(baseUrl);
 let projectId = null;
 let databaseId = null;
 let restToken = null;
+let redisPassword = null;
 let cleanupFailed = false;
 
 try {
@@ -110,7 +198,7 @@ try {
   });
   const databaseBody = await expectJson(database, 'Create database');
   databaseId = databaseBody.database.id;
-  restToken = databaseBody.credentials.restToken;
+  ({ restToken, redisPassword } = databaseBody.credentials);
   console.log(`Queued database ${databaseBody.database.name} (${databaseId})`);
 
   const readyDatabase = await waitForReadyDatabase(session, databaseId);
@@ -150,6 +238,17 @@ try {
     'REST DEL',
   );
   console.log('REST SET/GET/DEL succeeded');
+
+  const endpoint = readyDatabase.connections.rediss ?? readyDatabase.connections.redis;
+  if (endpoint) {
+    const useTls = Boolean(readyDatabase.connections.rediss);
+    const nativeCommands = 20;
+    await runRedisCommands(endpoint, useTls, redisPassword, nativeCommands);
+    console.log(`Redis client connected to ${endpoint.host}:${endpoint.port}${useTls ? ' over TLS' : ''}`);
+
+    const metered = await waitForMeteredCommands(session, databaseId, nativeCommands + 3);
+    console.log(`Usage tracked: ${metered} commands`);
+  }
 
   const rotated = await expectJson(
     await session.request(`/databases/${databaseId}/rotate-credentials`, {
@@ -222,6 +321,35 @@ try {
   }
 }
 
+async function runRedisCommands({ host, port }, useTls, password, count) {
+  const client = new Redis({ host, port, password, lazyConnect: true, ...(useTls ? { tls: {} } : {}) });
+  // Failures are reported by the awaited calls below.
+  client.on('error', () => undefined);
+  try {
+    await client.connect();
+    for (let index = 0; index < count; index += 1) {
+      await client.incr('smoke:counter');
+    }
+  } finally {
+    client.disconnect();
+  }
+}
+
+/** The worker samples usage periodically, so allow a few sampling intervals. */
+async function waitForMeteredCommands(session, databaseId, expected) {
+  const deadline = Date.now() + 100_000;
+  let metered = 0;
+  while (Date.now() < deadline) {
+    const body = await expectJson(await session.request(`/databases/${databaseId}`), 'Fetch usage');
+    metered = body.database.commandCountMonth;
+    if (metered === expected) {
+      return metered;
+    }
+    await sleep(2_000);
+  }
+  throw new Error(`Expected ${expected} metered commands but found ${metered}.`);
+}
+
 async function waitForReadyDatabase(session, databaseId) {
   const startedAt = Date.now();
   const timeoutMs = 90_000;
@@ -239,7 +367,7 @@ async function waitForReadyDatabase(session, databaseId) {
       throw new Error(`Database ${databaseId} entered FAILED state during provisioning.`);
     }
 
-    await sleep(3_000);
+    await sleep(1_000);
   }
 
   throw new Error(`Timed out waiting for database ${databaseId} to become READY.`);
@@ -258,7 +386,7 @@ async function waitForDatabaseDeletion(session, databaseId) {
       return;
     }
 
-    await sleep(3_000);
+    await sleep(1_000);
   }
 
   throw new Error(`Timed out waiting for database ${databaseId} to disappear from the active list.`);
@@ -314,7 +442,7 @@ function maskSecret(value) {
 
 function printHelp() {
   console.log(`Usage:
-  SMOKE_BASE_URL=https://api.example.com \\
+  SMOKE_BASE_URL=https://example.com/api \\
   SMOKE_MODE=login \\
   SMOKE_EMAIL=verified-user@example.com \\
   SMOKE_PASSWORD='StrongPass123!' \\
@@ -324,96 +452,10 @@ Optional:
   --mode signup|login
   --name "Smoke User"
   --organization "JoStrix Smoke"
-  --region eu-central-1
+  --region ca-east-1
   --engine REDIS|VALKEY
 
 Notes:
   - signup mode stops after account creation if Supabase requires email verification.
   - login mode is the best fit for a repeatable production smoke account.`);
-}
-
-class Session {
-  constructor(baseUrl) {
-    this.baseUrl = baseUrl;
-    this.cookies = new Map();
-  }
-
-  async request(pathname, { method = 'GET', json, bearerToken } = {}) {
-    const headers = new Headers();
-    headers.set('accept', 'application/json');
-
-    if (json !== undefined) {
-      headers.set('content-type', 'application/json');
-    }
-
-    const cookieHeader = this.cookieHeader();
-    if (cookieHeader) {
-      headers.set('cookie', cookieHeader);
-    }
-
-    if (bearerToken) {
-      headers.set('authorization', `Bearer ${bearerToken}`);
-    }
-
-    if (this.requiresCsrf(method)) {
-      const csrfToken = this.cookies.get('jostrix_csrf');
-      if (csrfToken) {
-        headers.set('x-csrf-token', csrfToken);
-      }
-    }
-
-    const response = await fetch(new URL(pathname, this.baseUrl), {
-      method,
-      headers,
-      body: json !== undefined ? JSON.stringify(json) : undefined,
-      redirect: 'manual',
-    });
-
-    this.captureCookies(response);
-    return response;
-  }
-
-  captureCookies(response) {
-    const setCookies =
-      typeof response.headers.getSetCookie === 'function'
-        ? response.headers.getSetCookie()
-        : response.headers.get('set-cookie')
-          ? [response.headers.get('set-cookie')]
-          : [];
-
-    for (const header of setCookies) {
-      if (!header) {
-        continue;
-      }
-
-      const [cookiePair] = header.split(';');
-      const separatorIndex = cookiePair.indexOf('=');
-      if (separatorIndex === -1) {
-        continue;
-      }
-
-      const name = cookiePair.slice(0, separatorIndex).trim();
-      const value = cookiePair.slice(separatorIndex + 1).trim();
-
-      if (!name) {
-        continue;
-      }
-
-      if (value === '') {
-        this.cookies.delete(name);
-      } else {
-        this.cookies.set(name, value);
-      }
-    }
-  }
-
-  cookieHeader() {
-    return Array.from(this.cookies.entries())
-      .map(([name, value]) => `${name}=${value}`)
-      .join('; ');
-  }
-
-  requiresCsrf(method) {
-    return !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
-  }
 }

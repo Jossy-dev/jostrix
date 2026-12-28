@@ -1,7 +1,10 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { hasPermission, type Permission, type PlanPolicy, type RoleKey } from '@jostrix/config';
 import { apiRequest } from './api';
+import type { AuditLogEntry, AuditLogFilters } from './audit';
+import type { UsageRange, UsageReport, UsageScope } from './usage';
 
 export interface MeResponse {
   user: {
@@ -9,7 +12,8 @@ export interface MeResponse {
     name: string;
     email: string;
     organizationName: string;
-    role: string;
+    role: RoleKey;
+    isAdmin?: boolean;
   };
 }
 
@@ -30,6 +34,8 @@ export interface DatabaseSummary {
   name: string;
   slug: string;
   status: string;
+  suspensionReason?: 'QUOTA' | 'ADMIN' | null;
+  memoryMb: number;
   engine: string;
   endpointHost?: string | null;
   endpointPort?: number | null;
@@ -50,6 +56,50 @@ export interface DatabaseSummary {
   };
 }
 
+export interface RedisEndpointDetail {
+  host: string;
+  port: number;
+  connectionStringPreview: string;
+}
+
+export interface DatabaseDetail extends DatabaseSummary {
+  restUrl: string;
+  hasStarted: boolean;
+  connections: {
+    rest: { url: string };
+    rediss: RedisEndpointDetail | null;
+    redis: RedisEndpointDetail | null;
+    preferredConnectionStringPreview: string;
+  };
+  lastHealthCheckAt?: string | null;
+  lastMeteredAt?: string | null;
+  tokenPreview?: string | null;
+  redisPasswordPreview?: string | null;
+  recentTasks: {
+    id: string;
+    type: string;
+    status: string;
+    createdAt: string;
+    finishedAt?: string | null;
+  }[];
+}
+
+export interface BillingSummary {
+  currentPlan: PlanPolicy;
+  canChangePlanOnline: boolean;
+  hasSubscription: boolean;
+  estimate: { subtotalUsd: number; lineItems: { description: string; amountUsd: number }[] };
+  usage: { totalCommands: number; totalStorageMb: number };
+  invoices: {
+    id: string;
+    status: string;
+    totalUsd: number;
+    periodStart: string;
+    periodEnd: string;
+    createdAt: string;
+  }[];
+}
+
 export interface ApiKeySummary {
   id: string;
   name: string;
@@ -59,12 +109,30 @@ export interface ApiKeySummary {
   lastUsedAt?: string | null;
 }
 
+const provisioningPollMs = 1_500;
+const idlePollMs = 15_000;
+/** The worker measures usage about once a minute. */
+const usagePollMs = 60_000;
+
+/** Polls quickly while something is being set up, and slowly afterwards to keep usage fresh. */
+function pollInterval(statuses: (string | undefined)[]) {
+  return statuses.some((status) => status === 'PROVISIONING' || status === 'DELETING')
+    ? provisioningPollMs
+    : idlePollMs;
+}
+
 export function useMe() {
   return useQuery({
     queryKey: ['me'],
     queryFn: () => apiRequest<MeResponse>('/me'),
     retry: false,
   });
+}
+
+/** Whether the signed-in member may do something. False until the member is known. */
+export function useCan(permission: Permission) {
+  const role = useMe().data?.user.role;
+  return role ? hasPermission(role, permission) : false;
 }
 
 export function useProjects() {
@@ -84,13 +152,23 @@ export function useDatabases() {
       apiRequest<{
         items: DatabaseSummary[];
       }>('/databases'),
+    refetchInterval: (query) => pollInterval(query.state.data?.items.map((item) => item.status) ?? []),
+  });
+}
+
+export function useDatabase(databaseId: string | null | undefined) {
+  return useQuery({
+    queryKey: ['database', databaseId],
+    queryFn: () => apiRequest<{ database: DatabaseDetail }>(`/databases/${databaseId}`),
+    enabled: Boolean(databaseId),
+    refetchInterval: (query) => pollInterval([query.state.data?.database.status]),
   });
 }
 
 export function useBillingSummary() {
   return useQuery({
     queryKey: ['billing-summary'],
-    queryFn: () => apiRequest<Record<string, unknown>>('/billing/summary'),
+    queryFn: () => apiRequest<BillingSummary>('/billing/summary'),
   });
 }
 
@@ -104,9 +182,31 @@ export function useApiKeys() {
   });
 }
 
-export function useAuditLogs() {
+export function useUsage(range: UsageRange, scope: UsageScope) {
+  const params = new URLSearchParams({ range, ...scope });
   return useQuery({
-    queryKey: ['audit-logs'],
-    queryFn: () => apiRequest<{ items: Record<string, unknown>[] }>('/audit-logs'),
+    queryKey: ['usage', range, scope],
+    queryFn: () => apiRequest<UsageReport>(`/usage?${params}`),
+    // Keeps the current charts on screen while another range or filter loads.
+    placeholderData: keepPreviousData,
+    refetchInterval: usagePollMs,
+  });
+}
+
+export function useAuditLogs(filters: AuditLogFilters = {}, limit = 50) {
+  return useInfiniteQuery({
+    enabled: useCan('audit:read'),
+    queryKey: ['audit-logs', filters, limit],
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({
+        limit: String(limit),
+        ...filters,
+        ...(pageParam ? { cursor: pageParam } : {}),
+      });
+      return apiRequest<{ items: AuditLogEntry[]; nextCursor: string | null }>(`/audit-logs?${params}`);
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
+    placeholderData: keepPreviousData,
   });
 }

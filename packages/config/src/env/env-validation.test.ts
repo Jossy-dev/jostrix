@@ -12,7 +12,6 @@ describe('environment validation', () => {
         QUEUE_REDIS_URL: 'redis://default:secret@queue.internal:6379',
         SUPABASE_URL: 'https://your-project-ref.supabase.co',
         SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_real_value_1234567890',
-        JWT_SECRET: '12345678901234567890123456789012',
         COOKIE_SECRET: 'abcdefghijklmnopqrstuvwxyz123456',
         ENCRYPTION_KEY: 'encrypt-secret-12345',
         INTERNAL_API_TOKEN: 'internal-token-123456',
@@ -65,7 +64,6 @@ describe('environment validation', () => {
       QUEUE_REDIS_URL: 'redis://default:secret@queue.internal:6379',
       SUPABASE_URL: 'https://real-project.supabase.co',
       SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_real_value_1234567890',
-      JWT_SECRET: '12345678901234567890123456789012',
       COOKIE_SECRET: 'abcdefghijklmnopqrstuvwxyz123456',
       ENCRYPTION_KEY: 'encrypt-secret-12345',
       INTERNAL_API_TOKEN: 'internal-token-123456',
@@ -87,7 +85,6 @@ describe('environment validation', () => {
         QUEUE_REDIS_URL: 'redis://default:secret@queue.internal:6379',
         SUPABASE_URL: 'https://real-project.supabase.co',
         SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_real_value_1234567890',
-        JWT_SECRET: '12345678901234567890123456789012',
         COOKIE_SECRET: 'abcdefghijklmnopqrstuvwxyz123456',
         ENCRYPTION_KEY: 'encrypt-secret-12345',
         INTERNAL_API_TOKEN: 'internal-token-123456',
@@ -111,36 +108,75 @@ describe('environment validation', () => {
     ).toThrow(/QUEUE_REDIS_URL points to Upstash and must use rediss:\/\//);
   });
 
-  it('rejects a non-loopback plain Redis bind host', () => {
-    expect(() =>
-      parseRuntimeAgentEnv({
-        NODE_ENV: 'development',
-        RUNTIME_AGENT_URL: 'http://127.0.0.1:4300',
-        INTERNAL_API_TOKEN: 'internal-token-123456',
-        RUNTIME_HOST_PROVIDER: 'docker',
-        REDIS_TCP_ENABLED: 'true',
-        REDIS_TCP_BIND_HOST: '0.0.0.0',
-      }),
-    ).toThrow(/REDIS_TCP_BIND_HOST must stay loopback-only/);
-  });
+  const controlPlaneEnv = {
+    DATABASE_URL: 'postgresql://postgres:postgres@postgres:5432/jostrix',
+    QUEUE_REDIS_URL: 'redis://queue:6379',
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890',
+    COOKIE_SECRET: 'cookie-secret-with-at-least-32-characters',
+    ENCRYPTION_KEY: 'encryption-key-123',
+    RUNTIME_AGENT_TOKEN: 'runtime-agent-token-123',
+    WEB_URL: 'https://jostrix.com',
+    CONTROL_API_URL: 'https://jostrix.com/api',
+    RUNTIME_AGENT_URL: 'http://agent:4300',
+  };
 
-  it('requires a TLS PEM path when TLS Redis endpoints are enabled', () => {
+  it('only uses Turnstile test keys outside production', () => {
+    const development = parseControlPlaneEnv({ ...controlPlaneEnv, NODE_ENV: 'development' });
+    const production = parseControlPlaneEnv({ ...controlPlaneEnv, NODE_ENV: 'production' });
+
+    expect(development.TURNSTILE?.siteKey).toBe('1x00000000000000000000AA');
+    expect(production.TURNSTILE).toBeNull();
     expect(() =>
       parseControlPlaneEnv({
-        NODE_ENV: 'development',
-        DATABASE_URL: 'postgresql://postgres:postgres@db.internal:5432/jostrix',
-        QUEUE_REDIS_URL: 'redis://default:secret@queue.internal:6379',
-        SUPABASE_URL: 'https://real-project.supabase.co',
-        SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_real_value_1234567890',
-        JWT_SECRET: '12345678901234567890123456789012',
-        COOKIE_SECRET: 'abcdefghijklmnopqrstuvwxyz123456',
-        ENCRYPTION_KEY: 'encrypt-secret-12345',
-        INTERNAL_API_TOKEN: 'internal-token-123456',
-        WEB_URL: 'http://127.0.0.1:3000',
-        CONTROL_API_URL: 'http://127.0.0.1:4000',
-        RUNTIME_AGENT_URL: 'http://127.0.0.1:4300',
-        REDIS_TLS_ENABLED: 'true',
+        ...controlPlaneEnv,
+        NODE_ENV: 'production',
+        TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
+        TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
       }),
-    ).toThrow(/REDIS_TLS_PEM_PATH must be provided when REDIS_TLS_ENABLED=true/);
+    ).toThrow(/cannot be used in production/);
+  });
+
+  it('refuses half a pair of Turnstile keys', () => {
+    expect(() =>
+      parseControlPlaneEnv({ ...controlPlaneEnv, NODE_ENV: 'production', TURNSTILE_SITE_KEY: '0x4AAAsite' }),
+    ).toThrow(/must be set together/);
+  });
+
+  const agentEnv = {
+    NODE_ENV: 'development',
+    RUNTIME_AGENT_URL: 'http://127.0.0.1:4300',
+    INTERNAL_API_TOKEN: 'internal-token-123456',
+    RUNTIME_HOST_PROVIDER: 'docker',
+  };
+
+  it('refuses to publish databases without TLS', () => {
+    expect(() => parseRuntimeAgentEnv({ ...agentEnv, REDIS_BIND_HOST: '0.0.0.0' })).toThrow(
+      /REDIS_BIND_HOST must stay loopback-only/,
+    );
+  });
+
+  it('requires a certificate directory when TLS is enabled', () => {
+    expect(() => parseRuntimeAgentEnv({ ...agentEnv, REDIS_TLS_ENABLED: 'true' })).toThrow(
+      /REDIS_TLS_CERT_DIR must be provided/,
+    );
+  });
+
+  it('treats the text "false" as false', () => {
+    expect(parseRuntimeAgentEnv({ ...agentEnv, REDIS_TLS_ENABLED: 'false' }).REDIS_TLS_ENABLED).toBe(false);
+  });
+
+  it('normalizes the administrator list', () => {
+    const env = parseControlPlaneEnv({
+      DATABASE_URL: 'postgresql://postgres:postgres@db.internal:5432/jostrix',
+      QUEUE_REDIS_URL: 'redis://default:secret@queue.internal:6379',
+      SUPABASE_URL: 'https://real-project.supabase.co',
+      SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_real_value_1234567890',
+      COOKIE_SECRET: 'abcdefghijklmnopqrstuvwxyz123456',
+      ENCRYPTION_KEY: 'encrypt-secret-12345',
+      RUNTIME_AGENT_TOKEN: 'internal-token-123456',
+      ADMIN_EMAILS: ' Owner@Company.com, second@company.com ',
+    });
+    expect(env.ADMIN_EMAILS).toEqual(['owner@company.com', 'second@company.com']);
   });
 });

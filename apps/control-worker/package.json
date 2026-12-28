@@ -7,7 +7,6 @@
   "types": "dist/apps/control-worker/src/index.d.ts",
   "scripts": {
     "dev": "node --watch --import tsx src/index.ts",
-    "prestart": "node ../../scripts/preflight-production.mjs --service control-worker",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/apps/control-worker/src/index.js",
     "lint": "eslint src --ext .ts",

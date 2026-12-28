@@ -1,12 +1,16 @@
-import { ForgotPasswordForm } from '@/components/forms/forgot-password-form';
-import { PublicShell } from '@/components/layout/public-shell';
+import type { Metadata } from 'next';
+import { EmailLinkForm } from '@/components/forms/email-link-form';
+import { AuthShell } from '@/components/layout/public-shell';
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+  title: 'Reset password',
+};
 
 export default function ForgotPasswordPage() {
   return (
-    <PublicShell>
-      <section className="mx-auto flex min-h-[calc(100vh-180px)] max-w-7xl items-center justify-center px-6 py-20">
-        <ForgotPasswordForm />
-      </section>
-    </PublicShell>
+    <AuthShell>
+      <EmailLinkForm purpose="reset" />
+    </AuthShell>
   );
 }

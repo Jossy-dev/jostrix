@@ -1,10 +1,11 @@
-export type ClientOptions = {
+export interface ClientOptions {
   baseUrl: string;
   apiKey?: string;
-};
+}
 
 async function request<T>(baseUrl: string, path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(new URL(path, baseUrl), init);
+  // The API may live under a path such as https://example.com/api, which `new URL` would drop.
+  const response = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, init);
   if (!response.ok) {
     const errorBody = await response.text();
     throw new Error(`JoStrix API error ${response.status}: ${errorBody}`);

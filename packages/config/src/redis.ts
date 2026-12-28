@@ -19,6 +19,13 @@ const commandPolicies = {
 
 export type AllowedRedisCommand = keyof typeof commandPolicies;
 
+function describeCount(min: number, max: number) {
+  if (min === max) {
+    return `${min} ${min === 1 ? 'argument' : 'arguments'}`;
+  }
+  return min === 0 ? `at most ${max} ${max === 1 ? 'argument' : 'arguments'}` : `${min} to ${max} arguments`;
+}
+
 export function validateRedisCommand(command: string, args: string[]) {
   const normalized = command.toLowerCase() as AllowedRedisCommand;
   const policy = commandPolicies[normalized];
@@ -26,21 +33,21 @@ export function validateRedisCommand(command: string, args: string[]) {
   if (!policy) {
     return {
       ok: false,
-      reason: `Command "${command}" is not enabled on the REST proxy.`,
+      reason: `${command.toUpperCase()} is not available over REST. Use a Redis client for it.`,
     } as const;
   }
 
   if (args.length < policy.minArgs || args.length > policy.maxArgs) {
     return {
       ok: false,
-      reason: `Command "${normalized}" expects between ${policy.minArgs} and ${policy.maxArgs} args.`,
+      reason: `${normalized.toUpperCase()} needs ${describeCount(policy.minArgs, policy.maxArgs)}.`,
     } as const;
   }
 
   if (args.some((value) => value.length > 16_384)) {
     return {
       ok: false,
-      reason: 'Argument size exceeds the current REST proxy safety limit.',
+      reason: 'An argument can have up to 16,384 characters over REST. Use a Redis client for larger values.',
     } as const;
   }
 

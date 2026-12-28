@@ -1,82 +1,73 @@
-export type ProvisionDatabaseInput = {
-  databaseId: string;
-  slug: string;
-  image: string;
-  password: string;
-  network: string;
-  publicHost: string;
-  portRange: { start: number; end: number };
-  tcpEnabled?: boolean;
-  tcpBindHost?: string;
-  tlsEnabled?: boolean;
-  tlsBindHost?: string;
-  tlsPortRange?: { start: number; end: number };
-  tlsPemPath?: string;
-  tlsGatewayImage?: string;
-  gatewayStateDir?: string;
-};
+export type RuntimeStatus = 'ready' | 'missing' | 'stopped';
 
-export type ProvisionResult = {
+export interface ProvisionDatabaseInput {
+  databaseId: string;
+  password: string;
+  /** Maximum dataset size for this database, in megabytes. */
+  memoryMb: number;
+}
+
+export interface ProvisionResult {
   containerName: string;
-  endpointHost?: string | null;
-  endpointPort?: number | null;
-  tlsEndpointHost?: string | null;
-  tlsEndpointPort?: number | null;
+  /** Loopback-only plaintext endpoint. Only set when TLS is disabled. */
+  endpointHost: string | null;
+  endpointPort: number | null;
+  /** Public TLS endpoint. */
+  tlsEndpointHost: string | null;
+  tlsEndpointPort: number | null;
   internalHost: string;
   internalPort: number;
-};
+}
 
-export type RotateCredentialsInput = {
+export interface ExecuteRedisCommandInput {
   databaseId: string;
-  containerName?: string;
-  currentPassword: string;
-  nextPassword: string;
-};
-
-export type RotateCredentialsResult = {
-  password: string;
-};
-
-export type ExecuteRedisCommandInput = {
-  databaseId: string;
-  containerName?: string;
-  password: string;
   command: string;
   args: string[];
-};
+}
 
-export type ExecuteRedisCommandResult = {
+export interface ExecuteRedisCommandResult {
   result: unknown;
   durationMs: number;
-};
+}
 
-export type HealthCheckInput = {
-  databaseId: string;
-  containerName?: string;
-  password: string;
-};
-
-export type HealthCheckResult = {
+export interface HealthCheckResult {
   status: RuntimeStatus;
   ok: boolean;
   response: string | null;
   durationMs: number | null;
   checkedAt: string;
-};
+}
 
-export type SnapshotResult = {
-  storagePath: string;
-  sizeBytes: number;
-};
-
-export type RuntimeStatus = 'ready' | 'missing' | 'stopped';
+/**
+ * Counters read from a running database. Totals are cumulative since the engine
+ * process identified by `runId` started, so consumers must diff consecutive samples.
+ */
+export interface RuntimeStats {
+  runId: string;
+  /** Customer commands, excluding connection setup and JoStrix housekeeping. */
+  commands: number;
+  /** Total execution time of those commands. */
+  busyMicros: number;
+  networkBytes: number;
+  /** Bytes added to `networkBytes` by reading these statistics once. */
+  samplingBytes: number;
+  usedMemoryBytes: number;
+  p95LatencyMs: number;
+  p99LatencyMs: number;
+}
 
 export interface ProvisioningProvider {
+  /** Idempotent: calling it again for an existing database returns its endpoints. */
   createDatabase(input: ProvisionDatabaseInput): Promise<ProvisionResult>;
+  /** Idempotent: deleting a missing database succeeds. */
   deleteDatabase(databaseId: string): Promise<void>;
-  rotateCredentials(input: RotateCredentialsInput): Promise<RotateCredentialsResult>;
+  /** Replaces the password and disconnects sessions that used the old one. */
+  rotatePassword(databaseId: string, password: string): Promise<void>;
+  /** Allows or blocks customer connections without touching stored data. */
+  setAccess(databaseId: string, enabled: boolean): Promise<void>;
+  resizeDatabase(databaseId: string, memoryMb: number): Promise<void>;
   executeCommand(input: ExecuteRedisCommandInput): Promise<ExecuteRedisCommandResult>;
-  checkHealth(input: HealthCheckInput): Promise<HealthCheckResult>;
+  checkHealth(databaseId: string): Promise<HealthCheckResult>;
   getStatus(databaseId: string): Promise<RuntimeStatus>;
-  snapshot(databaseId: string): Promise<SnapshotResult>;
+  getStats(databaseId: string): Promise<RuntimeStats>;
 }

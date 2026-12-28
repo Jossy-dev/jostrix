@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the JoStrix control-plane database
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/jostrix/backup.sh

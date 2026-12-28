@@ -1,6 +1,6 @@
 # JoStrix
 
-JoStrix is a production-minded managed Redis/Valkey MVP with a premium Next.js dashboard, a Fastify control plane, async workers, and a host runtime layer designed to scale from a single VPS into a larger orchestration platform.
+JoStrix is a production-minded managed Redis/Valkey service with a premium Next.js dashboard, a Fastify control plane, async workers, and a host runtime layer. It runs on a single server.
 
 ## Architecture
 
@@ -10,34 +10,21 @@ JoStrix is a production-minded managed Redis/Valkey MVP with a premium Next.js d
 - `apps/control-api`: auth, projects, databases, REST proxy, billing, audit logs, and Swagger docs
 - `apps/control-worker`: BullMQ provisioning and metering jobs
 - `apps/runtime-agent`: host-resident provisioning API that owns Docker or future host adapters
-- `packages/db`: Prisma schema, seed script, encryption helpers, generated Prisma client
+- `packages/db`: Prisma schema, migrations, reference data, generated Prisma client
 - `packages/config`: env validation, plans, RBAC, and safe Redis command policy
 - `packages/runtime`: provisioning contracts plus agent, Docker, and mock providers
 - `packages/ui`: shared UI components
 - `packages/sdk-js`: lightweight JavaScript client
 - `docs`: architecture, quickstart, deployment topology, API notes, and load test script
 - `docs/production-runbook.md`: deployment, smoke testing, logs, backups, and recovery steps
-- `infra/docker`: local compose reference
-- `infra/render`: phase-1 Render blueprint examples for the control plane
-- `infra/contabo`: notes for moving the control plane and web stack onto Contabo later
+- `deploy`: Dockerfile, Compose stack, and scripts for the single-command server deployment
 
 ### Service ownership
 
-- `web` owns the browser experience and can move between Vercel and self-hosted delivery without changing the control plane.
+- `web` owns the browser experience.
 - `control-api` owns synchronous control-plane traffic, auth, docs, REST proxying, and policy enforcement.
 - `control-worker` owns async provisioning and metering work so queue consumers can scale separately from HTTP traffic.
-- `runtime-agent` owns host-level runtime actions and is the boundary that lets JoStrix move from local Docker to Contabo hosts, Render-connected hosts, or future orchestrators without rewriting control-plane routes.
-
-### Deployment progression
-
-1. `Vercel + Render + Contabo`
-   `web` on Vercel, `control-api` and `control-worker` on Render, `runtime-agent` plus runtime containers on Contabo.
-2. `Vercel + Contabo`
-   `web` stays on Vercel while `control-api`, `control-worker`, and `runtime-agent` run on Contabo.
-3. `Contabo only`
-   All four apps run on Contabo behind a reverse proxy.
-
-This repo is organized around those roles instead of providers so each stage is a deployment move rather than a rewrite.
+- `runtime-agent` owns host-level runtime actions and is the only service that can reach Docker.
 
 ### Core flow
 
@@ -46,13 +33,12 @@ This repo is organized around those roles instead of providers so each stage is 
 3. Database creation writes a provisioning task and queues it with BullMQ.
 4. The control worker calls the configured provisioning provider.
 5. In production-minded layouts, the worker talks to `runtime-agent`, which launches isolated Valkey containers on the runtime host.
-6. The REST proxy validates commands, enforces quotas, authenticates tokens, and meters usage.
+6. The REST proxy validates commands, enforces limits, and authenticates tokens. The worker meters REST and native Redis traffic from each database's own counters.
 7. Billing summary pages estimate charges from the current plan and measured usage.
 
 ## Local setup
 
-1. Copy `.env.example` to `.env`.
-   Fill in your Supabase project URL, publishable key, service-role key, and database connection string before starting the apps.
+1. Create `.env` from the [template in the quickstart](docs/quickstart.md#environment).
 2. Start dependencies:
 
 ```bash
@@ -118,6 +104,15 @@ Default local ports:
 
 The default local setup keeps `PROVISIONING_PROVIDER=agent` and `RUNTIME_HOST_PROVIDER=mock`. Switch `RUNTIME_HOST_PROVIDER=docker` once you have a Docker daemon available and want real local container provisioning.
 
+## Deploy to a server
+
+```bash
+cp deploy/production.env.example deploy/production.env   # fill it in once
+npm run deploy
+```
+
+This one command installs and updates JoStrix on an Ubuntu or Debian server. See the [production runbook](docs/production-runbook.md) for requirements, administration, backups, and recovery.
+
 ## Security notes
 
 - Browser auth uses Supabase-backed secure cookie sessions with CSRF protection for control-plane mutations.
@@ -127,31 +122,33 @@ The default local setup keeps `PROVISIONING_PROVIDER=agent` and `RUNTIME_HOST_PR
 - The REST proxy only exposes an allowlisted command subset.
 - Control-plane mutations are audited and rate limited.
 - The runtime agent requires a dedicated internal token and is intended to live on trusted infrastructure.
-- Database runtimes stay on a private network in the MVP; public traffic goes through the REST proxy and control plane.
+- Each database runs in its own locked-down container. Clients connect over TLS or through the REST proxy.
 
 ## Tests
 
-The repo includes unit coverage for pricing, command validation, mock provisioning, core utilities, and Supabase-backed auth routes:
+Unit tests cover pricing, permissions, metering, configuration, and the auth routes:
 
 ```bash
 npm run test
 ```
 
-Production deployment and smoke-test steps live in [docs/production-runbook.md](docs/production-runbook.md).
+With Docker running, this also tests provisioning against real Valkey containers:
+
+```bash
+RUNTIME_DOCKER_TESTS=1 npm test --workspace @jostrix/runtime
+```
 
 ## Known limitations
 
-- Single-host orchestration only
-- Public data-plane access is REST-first today; private Redis protocol gateways and TLS termination are future work
-- Team invites and organization switching are scaffolded but not fully surfaced in UI
-- Stripe checkout is real when keys are configured, otherwise it falls back to a mock checkout path
-- Metering aggregation is basic hourly rollup logic
+- Everything runs on one server. There is no failover, and no placement across several hosts.
+- Paid plans can be bought once Stripe is configured, see the [runbook](docs/production-runbook.md#payments). Until then customers are sent to the contact form and an administrator changes the plan in Service admin.
+- Usage above the Usage-Based allowance is shown as an estimate but not charged automatically.
+- Customer databases are not backed up or snapshotted yet.
+- Team invites and switching between organizations are not available in the UI.
 
 ## Roadmap
 
-- Multi-host scheduling and placement
-- Optional private Redis protocol gateways and TLS termination
-- Backup and snapshot execution
-- Full Stripe webhook lifecycle
-- Invite flows, organization switching, and richer RBAC surfaces
-- Deeper observability and admin tooling
+1. Report overage to Stripe, so that extra usage is charged
+2. Off-server backups, including customer data
+3. Team invites and organization switching
+4. More than one database host

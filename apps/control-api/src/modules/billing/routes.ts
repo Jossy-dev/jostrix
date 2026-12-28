@@ -1,19 +1,22 @@
 import type { FastifyPluginAsync } from 'fastify';
-import Stripe from 'stripe';
 import { z } from 'zod';
-import { estimateUsageInvoice, planCatalog } from '@jostrix/config';
+import { estimateUsageInvoice, planCatalog, resolvePlan, usagePeriodStart } from '@jostrix/config';
 import { prisma } from '@jostrix/db';
 import { env } from '../../env.js';
+import { auditRequest } from '../../lib/audit.js';
+import { explainPlanMisfit } from './plan-fit.js';
+import { priceIdFor, stripe } from './stripe.js';
+import { billingWebhookRoutes } from './webhook.js';
 
 const checkoutSchema = z.object({
   planKey: z.enum(['free', 'usage', 'fixed', 'enterprise']),
 });
 
-function maybeStripe() {
-  return env.STRIPE_SECRET_KEY ? new Stripe(env.STRIPE_SECRET_KEY) : null;
-}
+const canTestPlans = env.NODE_ENV !== 'production';
 
 export const billingRoutes: FastifyPluginAsync = async (app) => {
+  await app.register(billingWebhookRoutes);
+
   app.get('/billing/plans', { schema: { tags: ['billing'], summary: 'List pricing plans' } }, async () => {
     return {
       items: Object.values(planCatalog),
@@ -21,25 +24,34 @@ export const billingRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/billing/summary', { schema: { tags: ['billing'], summary: 'Get billing summary for the active organization' } }, async (request) => {
-    const auth = await request.requireAuth();
+    const auth = request.authorize('billing:read');
     const billingAccount = await prisma.billingAccount.findUnique({
       where: { organizationId: auth.organizationId },
     });
     const databases = await prisma.database.findMany({
       where: {
         organizationId: auth.organizationId,
-        deletedAt: null,
+        // Databases deleted this month still count towards this month's usage.
+        OR: [{ deletedAt: null }, { usagePeriodStart: { gte: usagePeriodStart() } }],
       },
       select: {
+        deletedAt: true,
+        usagePeriodStart: true,
         commandCountMonth: true,
         storageUsageMb: true,
       },
     });
 
-    const totalCommands = databases.reduce((sum, item) => sum + item.commandCountMonth, 0);
-    const totalStorageMb = databases.reduce((sum, item) => sum + item.storageUsageMb, 0);
-    const planKey = (billingAccount?.planKey ?? 'free') as keyof typeof planCatalog;
-    const estimate = estimateUsageInvoice(planKey, totalCommands, Math.ceil(totalStorageMb));
+    // Counters from last month are about to be reset by the worker and must not be billed again.
+    const totalCommands = databases
+      .filter((item) => item.usagePeriodStart >= usagePeriodStart())
+      .reduce((sum, item) => sum + item.commandCountMonth, 0);
+    const totalStorageMb = databases.reduce(
+      (sum, item) => sum + (item.deletedAt ? 0 : item.storageUsageMb),
+      0,
+    );
+    const plan = resolvePlan(billingAccount?.planKey);
+    const estimate = estimateUsageInvoice(plan.key, totalCommands, Math.ceil(totalStorageMb));
     const invoices = billingAccount
       ? await prisma.invoice.findMany({
           where: {
@@ -54,7 +66,10 @@ export const billingRoutes: FastifyPluginAsync = async (app) => {
       : [];
 
     return {
-      currentPlan: planCatalog[planKey],
+      currentPlan: plan,
+      /** False means paid plans are arranged through the contact form. */
+      canChangePlanOnline: Boolean(stripe) || canTestPlans,
+      hasSubscription: Boolean(billingAccount?.stripeSubscriptionId),
       estimate,
       usage: {
         totalCommands,
@@ -77,60 +92,87 @@ export const billingRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  app.post('/billing/checkout', { schema: { tags: ['billing'], summary: 'Create a checkout session for a plan change' } }, async (request) => {
-    const auth = await request.requireAuth();
-    request.assertCsrf();
-    const input = checkoutSchema.parse(request.body);
-    const stripe = maybeStripe();
-    const billingAccount = await prisma.billingAccount.findUnique({
-      where: { organizationId: auth.organizationId },
-    });
+  app.post('/billing/checkout', { schema: { tags: ['billing'], summary: 'Change the plan, or open the payment page for it' } }, async (request) => {
+    const auth = request.authorize('billing:write');
+    const { planKey } = checkoutSchema.parse(request.body);
+    const [billingAccount, databases] = await Promise.all([
+      prisma.billingAccount.findUnique({ where: { organizationId: auth.organizationId } }),
+      prisma.database.findMany({
+        where: { organizationId: auth.organizationId, deletedAt: null, status: { not: 'DELETING' } },
+        select: { name: true, storageUsageMb: true },
+      }),
+    ]);
 
-    if (input.planKey === 'enterprise') {
-      return {
-        contactSales: true,
-        url: `${env.WEB_URL}/contact-sales`,
-      };
+    if (planKey === 'enterprise') {
+      return { mode: 'contact', checkoutUrl: `${env.WEB_URL}/contact` };
+    }
+    if (resolvePlan(billingAccount?.planKey).key === planKey) {
+      throw app.httpErrors.conflict(`You are already on the ${planCatalog[planKey].name} plan.`);
     }
 
-    if (!stripe) {
+    const misfit = explainPlanMisfit(planCatalog[planKey], databases);
+    if (misfit) {
+      throw app.httpErrors.conflict(misfit);
+    }
+
+    // A second checkout would start a second subscription, so an existing one is changed or cancelled here.
+    if (stripe && billingAccount?.stripeSubscriptionId && billingAccount.stripeCustomerId) {
+      const portal = await stripe.billingPortal.sessions.create({
+        customer: billingAccount.stripeCustomerId,
+        return_url: `${env.WEB_URL}/app/billing`,
+      });
+      return { mode: 'stripe', checkoutUrl: portal.url };
+    }
+
+    if (planKey === 'free' || (!stripe && canTestPlans)) {
       await prisma.billingAccount.update({
         where: { organizationId: auth.organizationId },
-        data: { planKey: input.planKey },
+        data: { planKey },
       });
-
-      return {
-        mode: 'mock',
-        checkoutUrl: `${env.WEB_URL}/app/billing?checkout=mock&plan=${input.planKey}`,
-      };
+      await auditRequest(request, {
+        action: 'billing.plan_changed',
+        targetType: 'organization',
+        targetId: auth.organizationId,
+        metadata: { from: billingAccount?.planKey, to: planKey },
+      });
+      return { mode: 'applied', checkoutUrl: null };
     }
 
-    const priceId =
-      input.planKey === 'usage'
-        ? env.STRIPE_USAGE_PLAN_PRICE_ID
-        : input.planKey === 'fixed'
-          ? env.STRIPE_FIXED_PLAN_PRICE_ID
-          : env.STRIPE_FREE_PLAN_PRICE_ID;
-
-    if (!priceId) {
-      throw app.httpErrors.conflict('Stripe price ID is missing for the selected plan.');
+    const priceId = priceIdFor(planKey);
+    if (!stripe || !priceId) {
+      throw app.httpErrors.conflict('This plan cannot be bought online yet. Contact us to switch.');
     }
 
+    const metadata = { organizationId: auth.organizationId };
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       success_url: `${env.WEB_URL}/app/billing?checkout=success`,
       cancel_url: `${env.WEB_URL}/app/billing?checkout=cancelled`,
       line_items: [{ price: priceId, quantity: 1 }],
-      ...(billingAccount?.stripeCustomerId ? { customer: billingAccount.stripeCustomerId } : {}),
-      metadata: {
-        organizationId: auth.organizationId,
-        planKey: input.planKey,
-      },
+      ...(billingAccount?.stripeCustomerId
+        ? { customer: billingAccount.stripeCustomerId }
+        : billingAccount?.billingEmail
+          ? { customer_email: billingAccount.billingEmail }
+          : {}),
+      metadata,
+      subscription_data: { metadata },
     });
 
-    return {
-      mode: 'stripe',
-      checkoutUrl: session.url,
-    };
+    return { mode: 'stripe', checkoutUrl: session.url };
+  });
+
+  app.post('/billing/portal', { schema: { tags: ['billing'], summary: 'Open the page for invoices, cards and cancellation' } }, async (request) => {
+    const auth = request.authorize('billing:write');
+    const billingAccount = await prisma.billingAccount.findUnique({
+      where: { organizationId: auth.organizationId },
+    });
+    if (!stripe || !billingAccount?.stripeCustomerId) {
+      throw app.httpErrors.conflict('There is no subscription to manage.');
+    }
+    const portal = await stripe.billingPortal.sessions.create({
+      customer: billingAccount.stripeCustomerId,
+      return_url: `${env.WEB_URL}/app/billing`,
+    });
+    return { url: portal.url };
   });
 };

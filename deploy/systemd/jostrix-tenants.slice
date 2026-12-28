@@ -1,0 +1,6 @@
+[Unit]
+Description=Memory and CPU share for JoStrix customer databases
+
+[Slice]
+MemoryMax=768M
+CPUWeight=50

@@ -1,23 +1,30 @@
 import Link from 'next/link';
+import { Brand } from './brand';
+import { ThemeSwitch } from './theme';
 
+const links = [
+  ['Pricing', '/pricing'],
+  ['Quickstart', '/docs'],
+  ['REST API', '/docs/rest-api'],
+  ['Redis compatibility', '/docs/redis-compatibility'],
+  ['Security', '/security'],
+  ['Contact', '/contact'],
+];
 export function SiteFooter() {
   return (
-    <footer className="border-t border-white/8 bg-[#081019]">
-      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-10 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h3 className="text-lg font-semibold text-white">JoStrix</h3>
-          <p className="mt-2 max-w-xl text-sm text-slate-400">
-            Managed Redis/Valkey for modern builders with a cleaner control plane and a direct path to
-            production infrastructure.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-4 text-sm text-slate-400">
-          <Link href="/pricing">Pricing</Link>
-          <Link href="/docs">Docs</Link>
-          <Link href="/security">Security</Link>
-          <Link href="/compare">Compare</Link>
-          <Link href="/contact-sales">Contact sales</Link>
-        </div>
+    <footer className="site-foot border-t border-line">
+      <div className="wrap flex flex-wrap items-center justify-between gap-x-8 gap-y-4 py-9">
+        <Link href="/" aria-label="JoStrix home">
+          <Brand />
+        </Link>
+        <nav aria-label="Footer" className="flex flex-wrap gap-x-6 text-sm text-copy">
+          {links.map(([label, href]) => (
+            <Link key={href} href={href!} className="flex min-h-11 items-center hover:text-accent">
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <ThemeSwitch system />
       </div>
     </footer>
   );

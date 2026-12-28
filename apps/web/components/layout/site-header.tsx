@@ -1,75 +1,126 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { DatabaseZap, Menu, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
-import { Button } from '@jostrix/ui';
+import { usePathname } from 'next/navigation';
+import { ArrowRight, Menu, X } from 'lucide-react';
+import { buttonClasses, cn } from '@jostrix/ui';
+import { sessionStartedEvent } from '@/lib/api';
+import { readCookie } from '@/lib/utils';
+
+import { Brand } from './brand';
+import { ThemeSwitch } from './theme';
 
 const nav = [
   { href: '/pricing', label: 'Pricing' },
   { href: '/docs', label: 'Docs' },
   { href: '/security', label: 'Security' },
-  { href: '/about', label: 'About' },
+  { href: '/contact', label: 'Contact' },
 ];
 
 export function SiteHeader() {
-  const [open, setOpen] = useState(false);
+  const header = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pathname = usePathname();
+  const [isOpen, setIsOpen] = useState(false);
+  const [isSignedIn, setIsSignedIn] = useState(false);
+
+  // The page itself is the same for everyone, so this is only known in the browser.
+  useEffect(() => {
+    const readSession = () => setIsSignedIn(Boolean(readCookie('jostrix_csrf')));
+    readSession();
+    setIsOpen(false);
+    window.addEventListener(sessionStartedEvent, readSession);
+    return () => window.removeEventListener(sessionStartedEvent, readSession);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    function dismiss(event: Event) {
+      if (event.target instanceof Node && !header.current?.contains(event.target)) setIsOpen(false);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [isOpen]);
+
+  const accountLinks = isSignedIn ? (
+    <Link href="/app" className={buttonClasses({ size: 'sm' })}>
+      Dashboard
+    </Link>
+  ) : (
+    <>
+      <Link href="/login" className={buttonClasses({ size: 'sm', variant: 'ghost' })}>
+        Sign in
+      </Link>
+      <Link href="/signup" className={buttonClasses({ size: 'sm' })}>
+        Start free <ArrowRight size={16} aria-hidden />
+      </Link>
+    </>
+  );
+  const navLinks = nav.map((item) => (
+    <Link
+      key={item.href}
+      href={item.href}
+      aria-current={pathname === item.href ? 'page' : undefined}
+      className={cn(
+        'flex h-11 items-center text-sm transition hover:text-ink',
+        pathname.startsWith(item.href) ? 'text-ink' : 'text-copy',
+      )}
+    >
+      {item.label}
+    </Link>
+  ));
 
   return (
-    <header className="sticky top-0 z-50 border-b border-white/8 bg-[#081019]/90 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
-        <Link href="/" className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.02] text-white">
-            <DatabaseZap className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="font-semibold text-white">JoStrix</div>
-            <div className="text-xs text-slate-400">Managed Redis / Valkey</div>
-          </div>
+    <header
+      ref={header}
+      className="site-head sticky top-0 z-50 border-b border-line bg-nav"
+      onKeyDown={(event) => {
+        if (isOpen && event.key === 'Escape') {
+          trigger.current?.focus();
+          setIsOpen(false);
+        }
+      }}
+    >
+      <div className="wrap flex items-center justify-between py-3">
+        <Link href="/" className="flex h-11 items-center">
+          <Brand />
         </Link>
-        <nav className="hidden items-center gap-8 md:flex">
-          {nav.map((item) => (
-            <Link key={item.href} href={item.href} className="text-sm text-slate-300 transition hover:text-white">
-              {item.label}
-            </Link>
-          ))}
+        <nav aria-label="Main" className="hidden items-center gap-6 md:flex lg:gap-9">
+          {navLinks}
         </nav>
-        <div className="hidden items-center gap-3 md:flex">
-          <Link href="/login" className="text-sm text-slate-300 transition hover:text-white">
-            Sign in
-          </Link>
-          <Link href="/signup">
-            <Button size="sm">Start free</Button>
-          </Link>
+        <div className="flex items-center gap-1">
+          <ThemeSwitch />
+          <div className="accounts hidden items-center gap-2 md:flex">{accountLinks}</div>
+          <button
+            ref={trigger}
+            type="button"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-ink md:hidden"
+            onClick={() => setIsOpen((value) => !value)}
+            aria-label={isOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={isOpen}
+            aria-controls="site-menu"
+          >
+            {isOpen ? (
+              <X className="h-5 w-5" aria-hidden />
+            ) : (
+              <Menu className="h-5 w-5" aria-hidden />
+            )}
+          </button>
         </div>
-        <button
-          type="button"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 text-slate-200 md:hidden"
-          onClick={() => setOpen((value) => !value)}
-          aria-label="Toggle menu"
-        >
-          {open ? <ShieldCheck className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
       </div>
-      {open ? (
-        <div className="border-t border-white/8 px-6 py-4 md:hidden">
-          <div className="flex flex-col gap-4">
-            {nav.map((item) => (
-              <Link key={item.href} href={item.href} className="text-sm text-slate-300">
-                {item.label}
-              </Link>
-            ))}
-            <div className="flex gap-3 pt-2">
-              <Link href="/login" className="text-sm text-slate-300">
-                Sign in
-              </Link>
-              <Link href="/signup" className="text-sm text-white">
-                Start free
-              </Link>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <div
+        id="site-menu"
+        hidden={!isOpen}
+        className="absolute inset-x-0 top-full border-y border-line bg-nav px-6 pb-4 pt-2 shadow-lg md:hidden"
+      >
+        <nav aria-label="Main">{navLinks}</nav>
+        <div className="mt-2 flex gap-3">{accountLinks}</div>
+      </div>
     </header>
   );
 }

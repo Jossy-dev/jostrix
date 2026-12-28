@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Runs Docker Compose for JoStrix. Examples: jostrix ps, jostrix logs -f api, jostrix restart worker
+set -euo pipefail
+root=/opt/jostrix
+exec docker compose --file "$root/compose.yml" \
+  --env-file "$root/config.env" --env-file "$root/secrets.env" --env-file "$root/release.env" "$@"

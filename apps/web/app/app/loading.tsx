@@ -1,5 +1,5 @@
-import { AppShellLoadingState } from '@/components/dashboard/state-patterns';
+import { PanelSkeleton } from '@/components/dashboard/state-patterns';
 
 export default function DashboardLoading() {
-  return <AppShellLoadingState />;
+  return <PanelSkeleton lines={4} />;
 }

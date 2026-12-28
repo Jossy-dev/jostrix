@@ -1,9 +1,9 @@
 export const defaultLaunchRegion = {
-  code: 'eu-central-1',
-  name: 'EU (Frankfurt)',
-  city: 'Frankfurt',
-  country: 'Germany',
-  provider: 'contabo',
+  code: 'ca-east-1',
+  name: 'Canada (Montreal)',
+  city: 'Montreal',
+  country: 'Canada',
+  provider: 'servarica',
 } as const;
 
 export function formatRegionLabel({

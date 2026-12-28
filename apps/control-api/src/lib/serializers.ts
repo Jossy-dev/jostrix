@@ -14,7 +14,11 @@ import { toIsoString } from './utils.js';
 
 type MembershipWithOrganization = Membership & { organization: Organization };
 
-export function serializeAuthUser(user: User, membership: MembershipWithOrganization) {
+export function serializeAuthUser(
+  user: User,
+  membership: MembershipWithOrganization,
+  options: { isAdmin?: boolean } = {},
+) {
   return {
     id: user.id,
     email: user.email,
@@ -23,6 +27,7 @@ export function serializeAuthUser(user: User, membership: MembershipWithOrganiza
     organizationId: membership.organizationId,
     organizationName: membership.organization.name,
     role: membership.role.toLowerCase(),
+    isAdmin: options.isAdmin ?? false,
   };
 }
 
@@ -56,6 +61,8 @@ export function serializeDatabase(
     name: database.name,
     slug: database.slug,
     status: database.status,
+    suspensionReason: database.suspensionReason,
+    memoryMb: database.memoryMb,
     engine: database.engine,
     endpointHost: database.endpointHost,
     endpointPort: database.endpointPort,

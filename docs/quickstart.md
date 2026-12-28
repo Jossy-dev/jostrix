@@ -1,6 +1,6 @@
 # Quickstart
 
-1. Copy `.env.example` to `.env` and fill in your Supabase project URL, service-role key, database URL, and strong local secrets.
+1. Create `.env` in the root of the repository from the [template below](#environment).
 2. Start local infrastructure:
 
 ```bash
@@ -29,6 +29,32 @@ npm run dev
 
 6. Open `http://localhost:3000` and create an account with the Supabase email/password auth flow.
 
+## Environment
+
+```bash
+NODE_ENV=development
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/jostrix
+DIRECT_URL=postgresql://postgres:postgres@127.0.0.1:5432/jostrix
+QUEUE_REDIS_URL=redis://127.0.0.1:6380/1
+
+# From your Supabase project settings
+SUPABASE_URL=
+SUPABASE_PUBLISHABLE_KEY=
+
+# Generate each one with: openssl rand -hex 32
+COOKIE_SECRET=
+ENCRYPTION_KEY=
+INTERNAL_API_TOKEN=
+RUNTIME_AGENT_TOKEN=
+
+# docker creates real databases, mock only pretends to
+PROVISIONING_PROVIDER=agent
+RUNTIME_HOST_PROVIDER=docker
+
+# Who can open Service admin
+ADMIN_EMAILS=you@example.com
+```
+
 ## Default local ports
 
 - Web: `3000`
@@ -44,4 +70,4 @@ npm run dev
 - Set `RUNTIME_HOST_PROVIDER=docker` when you want the runtime agent to provision real local containers.
 - Supabase handles signup, login, password recovery, and email verification.
 - REST proxy access uses session auth or per-database REST tokens.
-- Database runtimes stay private in the MVP; use the REST proxy for public command traffic.
+- With real containers, each database is published on a loopback port (7400-7900) for local Redis clients.

@@ -7,7 +7,6 @@
   "types": "dist/apps/control-api/src/server.d.ts",
   "scripts": {
     "dev": "node --watch --import tsx src/server.ts",
-    "prestart": "node ../../scripts/preflight-production.mjs --service control-api",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/apps/control-api/src/server.js",
     "lint": "eslint src --ext .ts",

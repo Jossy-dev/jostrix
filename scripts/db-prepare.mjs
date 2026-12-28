@@ -46,6 +46,6 @@ run(
   [path.join(executionRoot, 'scripts', 'prisma-local.mjs'), 'db', 'push', '--accept-data-loss'],
   dbCwd,
 );
-run(process.execPath, ['--env-file=../../.env', '--import', 'tsx', 'prisma/bootstrap.ts'], dbCwd);
+run(process.execPath, ['--env-file=../../.env', '--import', 'tsx', 'src/bootstrap-cli.ts'], dbCwd);
 
 console.log('JoStrix local database is prepared.');

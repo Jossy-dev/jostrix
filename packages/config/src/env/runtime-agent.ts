@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  booleanFlag,
   resolveLocalDevUrl,
   validateNoPlaceholder,
   validateProductionServiceUrl,
@@ -19,18 +20,15 @@ const RuntimeAgentEnvSchema = z
     DOCKER_BINARY: z.string().default('docker'),
     DOCKER_NETWORK: z.string().default('jostrix_runtime'),
     DOCKER_RUNTIME_IMAGE: z.string().default('valkey/valkey:8.1.5-alpine'),
-    DOCKER_TLS_PROXY_IMAGE: z.string().default('haproxy:3.1-alpine'),
-    PROVISIONING_PORT_START: z.coerce.number().int().positive().default(6400),
-    PROVISIONING_PORT_END: z.coerce.number().int().positive().default(6900),
-    REDIS_TCP_ENABLED: z.coerce.boolean().default(false),
-    REDIS_TCP_BIND_HOST: z.string().default('127.0.0.1'),
-    REDIS_TLS_ENABLED: z.coerce.boolean().default(false),
-    REDIS_TLS_BIND_HOST: z.string().default('0.0.0.0'),
-    REDIS_TLS_PORT_START: z.coerce.number().int().positive().default(7400),
-    REDIS_TLS_PORT_END: z.coerce.number().int().positive().default(7900),
-    REDIS_TLS_PEM_PATH: z.string().optional(),
-    RUNTIME_STATE_DIR: z.string().default('.jostrix-runtime'),
-    DATABASE_PUBLIC_HOST: z.string().default('127.0.0.1'),
+    DOCKER_CONNECT_VIA: z.enum(['network', 'published']).default('published'),
+    DOCKER_CGROUP_PARENT: z.string().optional(),
+    RUNTIME_ADMIN_SECRET: z.string().min(32).optional(),
+    DATABASE_PUBLIC_HOST: z.string().min(1).default('127.0.0.1'),
+    REDIS_BIND_HOST: z.string().default('127.0.0.1'),
+    REDIS_PORT_START: z.coerce.number().int().min(1024).max(65535).default(7400),
+    REDIS_PORT_END: z.coerce.number().int().min(1024).max(65535).default(7900),
+    REDIS_TLS_ENABLED: booleanFlag(false),
+    REDIS_TLS_CERT_DIR: z.string().optional(),
   })
   .superRefine((input, ctx) => {
     const runtimeAgentUrl = resolveLocalDevUrl(
@@ -45,8 +43,6 @@ const RuntimeAgentEnvSchema = z
     validateNoPlaceholder('INTERNAL_API_TOKEN', input.INTERNAL_API_TOKEN, ctx);
     validateNoPlaceholder('DOCKER_NETWORK', input.DOCKER_NETWORK, ctx);
     validateNoPlaceholder('DOCKER_RUNTIME_IMAGE', input.DOCKER_RUNTIME_IMAGE, ctx);
-    validateNoPlaceholder('DOCKER_TLS_PROXY_IMAGE', input.DOCKER_TLS_PROXY_IMAGE, ctx);
-    validateNoPlaceholder('REDIS_TLS_PEM_PATH', input.REDIS_TLS_PEM_PATH, ctx);
     validateNoPlaceholder('DATABASE_PUBLIC_HOST', input.DATABASE_PUBLIC_HOST, ctx);
     if (input.NODE_ENV === 'production') {
       validateNoPlaceholder('RUNTIME_AGENT_URL', runtimeAgentUrl, ctx);
@@ -54,19 +50,36 @@ const RuntimeAgentEnvSchema = z
 
     validateProductionServiceUrl('RUNTIME_AGENT_URL', runtimeAgentUrl, input.NODE_ENV, ctx);
 
-    if (input.REDIS_TCP_ENABLED && !['127.0.0.1', '::1', '[::1]', 'localhost'].includes(input.REDIS_TCP_BIND_HOST)) {
+    const isLoopbackBind = ['127.0.0.1', '::1', 'localhost'].includes(input.REDIS_BIND_HOST);
+    if (!input.REDIS_TLS_ENABLED && !isLoopbackBind) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['REDIS_TCP_BIND_HOST'],
-        message: 'REDIS_TCP_BIND_HOST must stay loopback-only for private/dev TCP access.',
+        path: ['REDIS_BIND_HOST'],
+        message: 'REDIS_BIND_HOST must stay loopback-only unless REDIS_TLS_ENABLED=true.',
       });
     }
 
-    if (input.REDIS_TLS_ENABLED && !input.REDIS_TLS_PEM_PATH) {
+    if (input.REDIS_TLS_ENABLED && !input.REDIS_TLS_CERT_DIR) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['REDIS_TLS_PEM_PATH'],
-        message: 'REDIS_TLS_PEM_PATH must be provided when REDIS_TLS_ENABLED=true.',
+        path: ['REDIS_TLS_CERT_DIR'],
+        message: 'REDIS_TLS_CERT_DIR must be provided when REDIS_TLS_ENABLED=true.',
+      });
+    }
+
+    if (input.REDIS_PORT_END < input.REDIS_PORT_START) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['REDIS_PORT_END'],
+        message: 'REDIS_PORT_END must be greater than or equal to REDIS_PORT_START.',
+      });
+    }
+
+    if (input.NODE_ENV === 'production' && !input.RUNTIME_ADMIN_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['RUNTIME_ADMIN_SECRET'],
+        message: 'RUNTIME_ADMIN_SECRET must be set in production.',
       });
     }
 
@@ -88,7 +101,9 @@ const RuntimeAgentEnvSchema = z
         new URL(resolveLocalDevUrl(input.RUNTIME_AGENT_URL, 'http://127.0.0.1:4300', input.NODE_ENV)!).port ||
           '4300',
       ),
-    RUNTIME_AGENT_TOKEN: input.RUNTIME_AGENT_TOKEN ?? input.INTERNAL_API_TOKEN!,
+    RUNTIME_AGENT_TOKEN: (input.RUNTIME_AGENT_TOKEN ?? input.INTERNAL_API_TOKEN)!,
+    RUNTIME_ADMIN_SECRET:
+      input.RUNTIME_ADMIN_SECRET ?? (input.RUNTIME_AGENT_TOKEN ?? input.INTERNAL_API_TOKEN)!,
   }));
 
 export type RuntimeAgentEnv = z.infer<typeof RuntimeAgentEnvSchema>;

@@ -1,0 +1,15 @@
+**/node_modules
+**/.next
+**/dist
+**/generated
+**/*.tsbuildinfo
+**/.env*
+**/coverage
+**/.DS_Store
+.git
+deploy/production.env
+docs
+deploy
+infra
+scripts/smoke-e2e.mjs
+README.md

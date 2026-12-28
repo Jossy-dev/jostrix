@@ -4,18 +4,21 @@ import { prisma } from '@jostrix/db';
 import { hasPermission } from '@jostrix/config';
 import { clearAuthCookies, authCookieNames, setAuthCookies } from '../../lib/auth.js';
 import { ensureControlPlaneIdentity } from '../../lib/control-plane-user.js';
+import { forgetAccessToken } from '../../lib/session.js';
 import { serializeAuthUser } from '../../lib/serializers.js';
 import {
   exchangeSessionTokens,
+  resendVerificationEmail,
   sendPasswordResetEmail,
   signInWithEmailPassword,
   signOutSession,
   signUpWithEmailPassword,
-  updatePasswordWithSessionTokens,
-  updatePasswordWithRecovery,
+  startPasswordRecovery,
+  updatePassword,
   verifyOtpToken,
 } from '../../lib/supabase.js';
 import { env } from '../../env.js';
+import { isServiceAdmin } from '../../plugins/auth.js';
 
 const signupSchema = z.object({
   name: z.string().min(2).max(64),
@@ -24,9 +27,10 @@ const signupSchema = z.object({
   organizationName: z.string().min(2).max(72).optional(),
 });
 
+// Only new passwords have a minimum length: an older, shorter one must still open the account.
 const loginSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(10).max(128),
+  password: z.string().min(1).max(128),
 });
 
 const verifyEmailSchema = z
@@ -40,26 +44,19 @@ const verifyEmailSchema = z
     path: ['tokenHash'],
   });
 
-const forgotPasswordSchema = z.object({
+const emailSchema = z.object({
   email: z.string().email(),
 });
 
-const resetPasswordSchema = z
-  .object({
-    tokenHash: z.string().min(10).optional(),
-    token: z.string().min(10).optional(),
-    accessToken: z.string().min(10).optional(),
-    refreshToken: z.string().min(10).optional(),
-    type: z.string().default('recovery'),
-    password: z.string().min(10).max(128),
-  })
-  .refine(
-    (value) => Boolean(value.tokenHash ?? value.token) || Boolean(value.accessToken && value.refreshToken),
-    {
-      message: 'A recovery token or session is required.',
-      path: ['tokenHash'],
-    },
-  );
+const startRecoverySchema = z.object({
+  tokenHash: z.string().min(10),
+});
+
+const resetPasswordSchema = z.object({
+  accessToken: z.string().min(10),
+  refreshToken: z.string().min(10),
+  password: z.string().min(10).max(128),
+});
 
 const exchangeSessionSchema = z.object({
   accessToken: z.string().min(10),
@@ -93,8 +90,11 @@ function shouldUseSecureCookies() {
   return env.NODE_ENV === 'production';
 }
 
+/** Slows down password guessing and email flooding without affecting real users. */
+const authRateLimit = { rateLimit: { max: 10, timeWindow: '1 minute' } };
+
 export const authRoutes: FastifyPluginAsync = async (app) => {
-  app.post('/auth/signup', { schema: { tags: ['auth'], summary: 'Create a new JoStrix account' } }, async (request, reply) => {
+  app.post('/auth/signup', { config: authRateLimit, schema: { tags: ['auth'], summary: 'Create a new JoStrix account' } }, async (request, reply) => {
     const input = signupSchema.parse(request.body);
     const emailNormalized = input.email.trim().toLowerCase();
 
@@ -126,7 +126,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       }
 
       return reply.code(201).send({
-        user: serializeAuthUser(identity.user, identity.membership),
+        user: serializeAuthUser(identity.user, identity.membership, { isAdmin: isServiceAdmin(authResult.user) }),
         needsEmailVerification: !authResult.user.emailVerifiedAt && !authResult.session,
       });
     } catch (error) {
@@ -139,13 +139,15 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         'Supabase signup succeeded, but JoStrix could not finish control-plane identity setup.',
       );
 
-      throw app.httpErrors.serviceUnavailable(
-        'Your auth account was created, but JoStrix could not finish workspace setup. Please sign in again to retry.',
+      throw app.httpErrors.createError(
+        503,
+        'Your account was created, but its workspace was not. Sign in to finish.',
+        { expose: true },
       );
     }
   });
 
-  app.post('/auth/login', { schema: { tags: ['auth'], summary: 'Authenticate a user and issue a session' } }, async (_request, reply) => {
+  app.post('/auth/login', { config: authRateLimit, schema: { tags: ['auth'], summary: 'Authenticate a user and issue a session' } }, async (_request, reply) => {
     const input = loginSchema.parse(_request.body);
     const authResult = await signInWithEmailPassword(input);
     const identity = await ensureControlPlaneIdentity(authResult.user, {
@@ -158,18 +160,22 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     }
 
     return {
-      user: serializeAuthUser(identity.user, identity.membership),
+      user: serializeAuthUser(identity.user, identity.membership, { isAdmin: isServiceAdmin(authResult.user) }),
       needsEmailVerification: !authResult.user.emailVerifiedAt,
     };
   });
 
   app.post('/auth/logout', { schema: { tags: ['auth'], summary: 'Revoke the active session' } }, async (request, reply) => {
-    await request.requireAuth();
+    request.requireAuth();
     request.assertCsrf();
 
     const cookies = authCookieNames();
     const accessToken = request.cookies[cookies.accessToken];
     const refreshToken = request.cookies[cookies.refreshToken];
+
+    if (accessToken) {
+      forgetAccessToken(accessToken);
+    }
 
     if (accessToken && refreshToken) {
       try {
@@ -207,12 +213,12 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       return {
         exchanged: true,
         verified: Boolean(authResult.user.emailVerifiedAt),
-        user: serializeAuthUser(identity.user, identity.membership),
+        user: serializeAuthUser(identity.user, identity.membership, { isAdmin: isServiceAdmin(authResult.user) }),
       };
     },
   );
 
-  app.post('/auth/verify-email', { schema: { tags: ['auth'], summary: 'Verify an email address using a Supabase email link' } }, async (request, reply) => {
+  app.post('/auth/verify-email', { config: authRateLimit, schema: { tags: ['auth'], summary: 'Verify an email address using a Supabase email link' } }, async (request, reply) => {
     const input = verifyEmailSchema.parse(request.body);
     const authResult = await verifyOtpToken({
       tokenHash: getTokenHash(input),
@@ -229,13 +235,13 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     }
 
     return {
-      user: serializeAuthUser(identity.user, identity.membership),
+      user: serializeAuthUser(identity.user, identity.membership, { isAdmin: isServiceAdmin(authResult.user) }),
       verified: true,
     };
   });
 
-  app.post('/auth/forgot-password', { schema: { tags: ['auth'], summary: 'Issue a password reset link' } }, async (request) => {
-    const input = forgotPasswordSchema.parse(request.body);
+  app.post('/auth/forgot-password', { config: authRateLimit, schema: { tags: ['auth'], summary: 'Issue a password reset link' } }, async (request) => {
+    const input = emailSchema.parse(request.body);
 
     await sendPasswordResetEmail({
       email: input.email,
@@ -247,20 +253,28 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  app.post('/auth/reset-password', { schema: { tags: ['auth'], summary: 'Reset an account password using a Supabase recovery link' } }, async (request, reply) => {
+  app.post('/auth/resend-verification', { config: authRateLimit, schema: { tags: ['auth'], summary: 'Send the email verification link again' } }, async (request) => {
+    const input = emailSchema.parse(request.body);
+
+    await resendVerificationEmail({
+      email: input.email,
+      redirectTo: buildWebUrl('/verify-email'),
+    });
+
+    return {
+      sent: true,
+    };
+  });
+
+  app.post('/auth/recovery-session', { config: authRateLimit, schema: { tags: ['auth'], summary: 'Open the session that a password reset link stands for' } }, async (request) => {
+    const input = startRecoverySchema.parse(request.body);
+    const { accessToken, refreshToken } = await startPasswordRecovery(input.tokenHash);
+    return { accessToken, refreshToken };
+  });
+
+  app.post('/auth/reset-password', { config: authRateLimit, schema: { tags: ['auth'], summary: 'Set a new password using the session from a reset link' } }, async (request, reply) => {
     const input = resetPasswordSchema.parse(request.body);
-    const authResult =
-      input.accessToken && input.refreshToken
-        ? await updatePasswordWithSessionTokens({
-            accessToken: input.accessToken,
-            refreshToken: input.refreshToken,
-            password: input.password,
-          })
-        : await updatePasswordWithRecovery({
-            tokenHash: getTokenHash(input),
-            type: input.type as Parameters<typeof updatePasswordWithRecovery>[0]['type'],
-            password: input.password,
-          });
+    const authResult = await updatePassword(input);
 
     const identity = await ensureControlPlaneIdentity(authResult.user, {
       desiredOrganizationName: authResult.user.organizationName,
@@ -273,12 +287,12 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
     return {
       reset: true,
-      user: serializeAuthUser(identity.user, identity.membership),
+      user: serializeAuthUser(identity.user, identity.membership, { isAdmin: isServiceAdmin(authResult.user) }),
     };
   });
 
   app.get('/me', { schema: { tags: ['auth'], summary: 'Return the active authenticated actor' } }, async (request) => {
-    const auth = await request.requireAuth();
+    const auth = request.requireAuth();
 
     const user = await prisma.user.findUniqueOrThrow({
       where: { id: auth.userId },
@@ -299,7 +313,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     }
 
     return {
-      user: serializeAuthUser(user, membership),
+      user: serializeAuthUser(user, membership, { isAdmin: auth.isAdmin }),
       permissions: Object.entries({
         'project:write': hasPermission(auth.role, 'project:write'),
         'database:write': hasPermission(auth.role, 'database:write'),

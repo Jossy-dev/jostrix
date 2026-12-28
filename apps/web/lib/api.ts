@@ -41,6 +41,9 @@ function redirectToLoginIfNeeded(path: string) {
   window.location.assign(loginUrl.toString());
 }
 
+/** Fired when a page signs someone in without moving to another page. */
+export const sessionStartedEvent = 'jostrix:session-started';
+
 export function normalizeApiPath(path: string) {
   return path === '/api' || path.startsWith('/api/') ? path : `/api${path}`;
 }
@@ -68,6 +71,8 @@ export async function apiRequest<T>(
     credentials: 'include',
     headers,
     cache: 'no-store',
+  }).catch(() => {
+    throw new Error('We could not reach JoStrix. Check your connection and try again.');
   });
 
   if (!response.ok) {
@@ -75,7 +80,7 @@ export async function apiRequest<T>(
     if (response.status === 401) {
       redirectToLoginIfNeeded(path);
     }
-    throw new ApiError(payload?.message ?? 'Request failed', response.status);
+    throw new ApiError(payload?.message ?? 'JoStrix is not responding. Try again in a moment.', response.status);
   }
 
   if (response.status === 204) {

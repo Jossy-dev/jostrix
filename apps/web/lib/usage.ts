@@ -1,224 +1,163 @@
-'use client';
+import { formatCompactNumber, formatCurrency, formatMegabytes, formatShortDate } from './utils';
 
-import type { DatabaseSummary, ProjectSummary } from './queries';
+export const usageRanges = [
+  { value: '24h', label: '24 hours' },
+  { value: '7d', label: '7 days' },
+  { value: '30d', label: '30 days' },
+  { value: '90d', label: '90 days' },
+] as const;
+
+export type UsageRange = (typeof usageRanges)[number]['value'];
+
+export type UsageScope = { projectId?: string } | { databaseId?: string };
 
 export interface UsagePoint {
   bucketStart: string;
   commands: number;
-  bandwidthMb?: number;
-  storageMb?: number;
-}
-
-export interface DatabaseUsageSummary {
-  commands: number;
   bandwidthMb: number;
   storageMb: number;
-  p95Ms?: number;
-  p99Ms?: number;
+  /** Null while no commands ran. */
+  avgLatencyMs: number | null;
 }
 
-export interface DatabaseUsageRecord {
-  databaseId: string;
-  summary: DatabaseUsageSummary;
-  points: UsagePoint[];
-}
-
-export interface UsageScopeOption {
+export interface UsageDatabaseSummary {
   id: string;
-  label: string;
-  projectId?: string;
-}
-
-export interface UsageScopeSummary {
-  id: string;
-  label: string;
+  name: string;
+  project: { id: string; name: string };
+  status: string;
+  suspensionReason: 'QUOTA' | 'ADMIN' | null;
+  deletedAt: string | null;
   commands: number;
   bandwidthMb: number;
+  avgLatencyMs: number | null;
   storageMb: number;
-  projectCount: number;
-  databaseCount: number;
+  memoryMb: number;
+  p95LatencyMs: number | null;
+}
+
+export interface Allowance {
+  used: number;
+  limit: number;
+  /** Expected total at the end of the month. Null when it is too early to tell. */
+  projected?: number | null;
+}
+
+export interface UsageReport {
+  period: { start: string; end: string };
+  plan: { key: string; name: string; overagePer100kCommandsUsd: number | null };
+  overQuota: boolean;
+  allowance: Record<'commands' | 'bandwidthMb' | 'storageMb' | 'databases', Allowance>;
+  range: UsageRange;
+  bucketSize: 'hour' | 'day';
+  lastMeteredAt: string | null;
+  totals: {
+    commands: number;
+    bandwidthMb: number;
+    storageMb: number;
+    avgLatencyMs: number | null;
+  };
+  previousTotals: { commands: number; bandwidthMb: number } | null;
   points: UsagePoint[];
+  databases: UsageDatabaseSummary[];
 }
 
-export interface UsageWorkspaceModel {
-  options: UsageScopeOption[];
-  scopes: {
-    total: UsageScopeSummary;
-  } & Record<string, UsageScopeSummary>;
+export const nearLimitRatio = 0.8;
+
+export function usageRatio({ used, limit }: Pick<Allowance, 'used' | 'limit'>) {
+  return limit > 0 ? used / limit : 0;
 }
 
-function roundMetric(value: number) {
-  return Number(value.toFixed(2));
+export function formatPercent(ratio: number) {
+  if (ratio > 0 && ratio < 0.01) {
+    return '<1%';
+  }
+  // Rounding down keeps 99.6% from reading as a limit that was already reached.
+  return `${Math.floor(ratio * 100)}%`;
 }
 
-function createEmptySummary(id: string, label: string, projectCount = 0): UsageScopeSummary {
-  return {
-    id,
-    label,
-    commands: 0,
-    bandwidthMb: 0,
-    storageMb: 0,
-    projectCount,
-    databaseCount: 0,
-    points: [],
-  };
+/** Describes the change since the previous period, or null when there is nothing to compare. */
+export function describeChange(current: number, previous: number | undefined) {
+  if (!previous) {
+    return null;
+  }
+  const percent = Math.round(((current - previous) / previous) * 100);
+  if (percent === 0) {
+    return 'No change';
+  }
+  // Large factors are easier to read than percentages in the thousands.
+  return percent >= 1000
+    ? `${formatCompactNumber(current / previous)}× more`
+    : `${Math.abs(percent)}% ${percent > 0 ? 'more' : 'less'}`;
 }
 
-function mergePoints(points: UsagePoint[]) {
-  const pointMap = new Map<string, UsagePoint>();
-
-  for (const point of points) {
-    const existing = pointMap.get(point.bucketStart);
-
-    if (!existing) {
-      pointMap.set(point.bucketStart, {
-        bucketStart: point.bucketStart,
-        commands: Number(point.commands ?? 0),
-        bandwidthMb: Number(point.bandwidthMb ?? 0),
-        storageMb: Number(point.storageMb ?? 0),
-      });
-      continue;
-    }
-
-    existing.commands += Number(point.commands ?? 0);
-    existing.bandwidthMb = Number(existing.bandwidthMb ?? 0) + Number(point.bandwidthMb ?? 0);
-    existing.storageMb = Number(existing.storageMb ?? 0) + Number(point.storageMb ?? 0);
+/**
+ * Evenly spaced round values from zero to just above the maximum. `unit` is the size of the
+ * displayed unit, so that 2 GB lands on a tick although the data is measured in MB.
+ */
+export function axisTicks(max: number, { unit = 1, wholeNumbers = false } = {}) {
+  const roughStep = max / unit / 4;
+  if (!(roughStep > 0)) {
+    return [0, 1];
   }
-
-  return [...pointMap.values()]
-    .sort((left, right) => left.bucketStart.localeCompare(right.bucketStart))
-    .map((point) => ({
-      bucketStart: point.bucketStart,
-      commands: point.commands,
-      bandwidthMb: roundMetric(Number(point.bandwidthMb ?? 0)),
-      storageMb: roundMetric(Number(point.storageMb ?? 0)),
-    }));
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const factor = [1, 2, 2.5, 5, 10].find((item) => item * magnitude >= roughStep) ?? 10;
+  const step = wholeNumbers ? Math.ceil(factor * magnitude) : factor * magnitude;
+  const count = Math.ceil(max / unit / step);
+  return Array.from({ length: count + 1 }, (_, index) => Number((index * step).toPrecision(6)) * unit);
 }
 
-export function buildUsageWorkspaceModel(
-  projects: ProjectSummary[],
-  databases: DatabaseSummary[],
-  usageRecords: DatabaseUsageRecord[],
-): UsageWorkspaceModel {
-  const projectScopes = new Map<string, UsageScopeSummary>();
-
-  for (const project of projects) {
-    projectScopes.set(project.id, createEmptySummary(project.id, project.name, 1));
-  }
-
-  for (const database of databases) {
-    const projectScope = projectScopes.get(database.projectId);
-
-    if (!projectScope) {
-      continue;
-    }
-
-    projectScope.databaseCount += 1;
-    projectScope.commands += Number(database.commandCountMonth ?? 0);
-    projectScope.bandwidthMb += Number(database.bandwidthUsageMb ?? 0);
-    projectScope.storageMb += Number(database.storageUsageMb ?? 0);
-  }
-
-  for (const usageRecord of usageRecords) {
-    const database = databases.find((item) => item.id === usageRecord.databaseId);
-
-    if (!database) {
-      continue;
-    }
-
-    const projectScope = projectScopes.get(database.projectId);
-
-    if (!projectScope) {
-      continue;
-    }
-
-    projectScope.points.push(...usageRecord.points);
-  }
-
-  const normalizedProjectScopes = Object.fromEntries(
-    [...projectScopes.entries()].map(([projectId, scope]) => [
-      projectId,
-      {
-        ...scope,
-        bandwidthMb: roundMetric(scope.bandwidthMb),
-        storageMb: roundMetric(scope.storageMb),
-        points: mergePoints(scope.points),
-      },
-    ]),
-  ) as Record<string, UsageScopeSummary>;
-
-  const totalSummary = createEmptySummary('total', 'Total usage', projects.length);
-
-  for (const database of databases) {
-    totalSummary.databaseCount += 1;
-    totalSummary.commands += Number(database.commandCountMonth ?? 0);
-    totalSummary.bandwidthMb += Number(database.bandwidthUsageMb ?? 0);
-    totalSummary.storageMb += Number(database.storageUsageMb ?? 0);
-  }
-
-  for (const scope of Object.values(normalizedProjectScopes)) {
-    totalSummary.points.push(...scope.points);
-  }
-
-  const scopes = {
-    total: {
-      ...totalSummary,
-      bandwidthMb: roundMetric(totalSummary.bandwidthMb),
-      storageMb: roundMetric(totalSummary.storageMb),
-      points: mergePoints(totalSummary.points),
-    },
-    ...normalizedProjectScopes,
-  } satisfies UsageWorkspaceModel['scopes'];
-
-  const options: UsageScopeOption[] = [
-    { id: 'total', label: 'Total' },
-    ...projects.map((project) => ({
-      id: project.id,
-      label: project.name,
-      projectId: project.id,
-    })),
-  ];
-
-  return {
-    options,
-    scopes,
-  };
+export interface UsageAlert {
+  tone: 'danger' | 'warning' | 'info';
+  title: string;
+  description: string;
 }
 
-export function buildComparisonChartData(primary: UsageScopeSummary, compare?: UsageScopeSummary | null) {
-  const pointMap = new Map<
-    string,
-    {
-      bucketStart: string;
-      primary: number;
-      compare: number;
-    }
-  >();
+/** The most important thing to know about this month's allowance, if anything. */
+export function getUsageAlert({ plan, period, overQuota, allowance }: UsageReport): UsageAlert | null {
+  const resetDate = formatShortDate(period.end);
+  const { commands, bandwidthMb } = allowance;
 
-  for (const point of primary.points) {
-    pointMap.set(point.bucketStart, {
-      bucketStart: point.bucketStart,
-      primary: Number(point.commands ?? 0),
-      compare: 0,
-    });
+  if (overQuota) {
+    return {
+      tone: 'danger',
+      title: 'Your monthly allowance is used up',
+      description: `Databases in this workspace are paused until ${resetDate}. Move to a larger plan to bring them back sooner. Your data is kept.`,
+    };
   }
 
-  if (compare) {
-    for (const point of compare.points) {
-      const existing = pointMap.get(point.bucketStart);
+  // Plans with overage pricing are billed for extra commands and never paused for them.
+  const enforced = [
+    ...(plan.overagePer100kCommandsUsd
+      ? []
+      : [{ name: 'commands', format: formatCompactNumber, ...commands }]),
+    { name: 'bandwidth', format: formatMegabytes, ...bandwidthMb },
+  ].sort((left, right) => usageRatio(right) - usageRatio(left));
 
-      if (existing) {
-        existing.compare = Number(point.commands ?? 0);
-        continue;
-      }
-
-      pointMap.set(point.bucketStart, {
-        bucketStart: point.bucketStart,
-        primary: 0,
-        compare: Number(point.commands ?? 0),
-      });
-    }
+  const nearLimit = enforced.find((item) => usageRatio(item) >= nearLimitRatio);
+  if (nearLimit) {
+    return {
+      tone: 'warning',
+      title: `You have used ${formatPercent(usageRatio(nearLimit))} of this month's ${nearLimit.name}`,
+      description: `At 100%, databases in this workspace are paused until ${resetDate}.`,
+    };
   }
 
-  return [...pointMap.values()].sort((left, right) => left.bucketStart.localeCompare(right.bucketStart));
+  const overPace = enforced.find((item) => (item.projected ?? 0) > item.limit);
+  if (overPace) {
+    return {
+      tone: 'warning',
+      title: `You may run out of ${overPace.name} before ${resetDate}`,
+      description: `At this month's pace you would use ${overPace.format(overPace.projected ?? 0)} of ${overPace.format(overPace.limit)}. Databases are paused when the limit is reached.`,
+    };
+  }
+
+  if (plan.overagePer100kCommandsUsd && commands.used > commands.limit) {
+    return {
+      tone: 'info',
+      title: 'You are past the included commands',
+      description: `Your databases keep running. Extra commands cost ${formatCurrency(plan.overagePer100kCommandsUsd)} per 100K.`,
+    };
+  }
+
+  return null;
 }

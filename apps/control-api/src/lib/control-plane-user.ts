@@ -1,34 +1,28 @@
-import type { Membership, Organization, Prisma, User } from '@jostrix/db';
+import type { Prisma, User } from '@jostrix/db';
 import { MembershipRole, prisma } from '@jostrix/db';
-import type { SupabaseAuthUserProfile } from './supabase.js';
-import { slugify } from './utils.js';
-
-type MembershipWithOrganization = Membership & { organization: Organization };
+import { SupabaseAuthServiceError, type SupabaseAuthUserProfile } from './supabase.js';
+import { uniqueSlug } from './slugs.js';
 
 function buildDefaultWorkspaceName(name: string) {
   const firstName = name.split(' ')[0]?.trim();
   return firstName ? `${firstName}'s Workspace` : 'My Workspace';
 }
 
-async function getNextOrganizationSlug(
-  tx: Prisma.TransactionClient,
-  organizationName: string,
-) {
-  const baseSlug = slugify(organizationName) || 'workspace';
-  let candidate = baseSlug;
-  let suffix = 2;
-
-  while (
-    await tx.organization.findUnique({
-      where: { slug: candidate },
-      select: { id: true },
-    })
-  ) {
-    candidate = `${baseSlug}-${suffix}`;
-    suffix += 1;
-  }
-
-  return candidate;
+/** Creates a workspace on the Free plan and makes the person its owner. */
+async function createWorkspace(tx: Prisma.TransactionClient, userId: string, email: string, name: string) {
+  const slug = await uniqueSlug(name, 'workspace', async (candidate) => {
+    const taken = await tx.organization.findUnique({ where: { slug: candidate }, select: { id: true } });
+    return taken !== null;
+  });
+  const organization = await tx.organization.create({ data: { slug, name } });
+  const membership = await tx.membership.create({
+    data: { userId, organizationId: organization.id, role: MembershipRole.OWNER },
+    include: { organization: true },
+  });
+  await tx.billingAccount.create({
+    data: { organizationId: organization.id, planKey: 'free', billingEmail: email },
+  });
+  return membership;
 }
 
 function includePrimaryMembership() {
@@ -84,13 +78,28 @@ function resolveUserUpdates(existing: User, incoming: SupabaseAuthUserProfile, m
   return updateData;
 }
 
-export async function ensureControlPlaneIdentity(
-  authUser: SupabaseAuthUserProfile,
-  options?: {
-    desiredOrganizationName?: string | undefined;
-    markLogin?: boolean | undefined;
-  },
-) {
+interface IdentityOptions {
+  desiredOrganizationName?: string | undefined;
+  markLogin?: boolean | undefined;
+}
+
+function isUniqueViolation(error: unknown) {
+  return error instanceof Error && 'code' in error && error.code === 'P2002';
+}
+
+export async function ensureControlPlaneIdentity(authUser: SupabaseAuthUserProfile, options?: IdentityOptions) {
+  try {
+    return await findOrCreateIdentity(authUser, options);
+  } catch (error) {
+    if (!isUniqueViolation(error)) {
+      throw error;
+    }
+    // Another request took the same workspace address, or signed this person up, a moment earlier.
+    return findOrCreateIdentity(authUser, options);
+  }
+}
+
+function findOrCreateIdentity(authUser: SupabaseAuthUserProfile, options?: IdentityOptions) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.user.findFirst({
       where: {
@@ -103,16 +112,24 @@ export async function ensureControlPlaneIdentity(
     });
 
     if (existing?.supabaseAuthUserId && existing.supabaseAuthUserId !== authUser.id) {
-      throw new Error('A JoStrix account already exists for this email under a different auth identity.');
+      throw new SupabaseAuthServiceError(
+        'An account already exists for this email under a different sign-in. Contact us for help.',
+        409,
+      );
     }
 
-    if (!existing) {
-      const organizationName =
-        options?.desiredOrganizationName ??
-        authUser.organizationName ??
-        buildDefaultWorkspaceName(authUser.name);
-      const organizationSlug = await getNextOrganizationSlug(tx, organizationName);
+    // Not 403: the sign-in form takes that as an email that still has to be confirmed.
+    if (existing?.disabledAt) {
+      throw new SupabaseAuthServiceError(
+        'This account has been disabled. Contact us if you think this is a mistake.',
+        423,
+      );
+    }
 
+    const workspaceName =
+      options?.desiredOrganizationName ?? authUser.organizationName ?? buildDefaultWorkspaceName(authUser.name);
+
+    if (!existing) {
       const createdUser = await tx.user.create({
         data: {
           supabaseAuthUserId: authUser.id,
@@ -124,31 +141,7 @@ export async function ensureControlPlaneIdentity(
         },
       });
 
-      const organization = await tx.organization.create({
-        data: {
-          slug: organizationSlug,
-          name: organizationName,
-        },
-      });
-
-      const membership = await tx.membership.create({
-        data: {
-          userId: createdUser.id,
-          organizationId: organization.id,
-          role: MembershipRole.OWNER,
-        },
-        include: {
-          organization: true,
-        },
-      });
-
-      await tx.billingAccount.create({
-        data: {
-          organizationId: organization.id,
-          planKey: 'free',
-          billingEmail: authUser.email,
-        },
-      });
+      const membership = await createWorkspace(tx, createdUser.id, authUser.email, workspaceName);
 
       return {
         user: createdUser,
@@ -176,40 +169,9 @@ export async function ensureControlPlaneIdentity(
       };
     }
 
-    const organizationName =
-      options?.desiredOrganizationName ??
-      authUser.organizationName ??
-      buildDefaultWorkspaceName(authUser.name);
-    const organizationSlug = await getNextOrganizationSlug(tx, organizationName);
-    const organization = await tx.organization.create({
-      data: {
-        slug: organizationSlug,
-        name: organizationName,
-      },
-    });
-
-    const createdMembership = await tx.membership.create({
-      data: {
-        userId: user.id,
-        organizationId: organization.id,
-        role: MembershipRole.OWNER,
-      },
-      include: {
-        organization: true,
-      },
-    });
-
-    await tx.billingAccount.create({
-      data: {
-        organizationId: organization.id,
-        planKey: 'free',
-        billingEmail: authUser.email,
-      },
-    });
-
     return {
       user,
-      membership: createdMembership,
+      membership: await createWorkspace(tx, user.id, authUser.email, workspaceName),
       created: false,
     };
   });

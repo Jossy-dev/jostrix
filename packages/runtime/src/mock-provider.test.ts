@@ -1,52 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import { MockProvisioningProvider } from './mock-provider.js';
 
+const databaseId = 'db_123';
+
 describe('MockProvisioningProvider', () => {
   it('returns internal-only connection metadata', async () => {
     const provider = new MockProvisioningProvider();
-    const result = await provider.createDatabase({
-      databaseId: 'db_123',
-      slug: 'cache',
-      image: 'valkey/valkey:8.1.5-alpine',
-      password: 'secret',
-      network: 'jostrix_runtime',
-      publicHost: '127.0.0.1',
-      portRange: { start: 6400, end: 6900 },
-    });
-
-    expect(result.endpointHost).toBeNull();
-    expect(result.endpointPort).toBeNull();
-    expect(result.internalHost).toBe('cache.mock');
+    const result = await provider.createDatabase({ databaseId, password: 'secret', memoryMb: 64 });
+    expect(result).toMatchObject({ endpointHost: null, tlsEndpointHost: null, internalPort: 6379 });
   });
 
-  it('executes mock commands and returns synthetic responses', async () => {
+  it('stores values and rejects unknown commands', async () => {
     const provider = new MockProvisioningProvider();
-    const pingResult = await provider.executeCommand({
-      databaseId: 'db_123',
-      password: 'secret',
-      command: 'ping',
-      args: [],
-    });
-    const setResult = await provider.executeCommand({
-      databaseId: 'db_123',
-      password: 'secret',
-      command: 'set',
-      args: ['session:1', 'active'],
-    });
-
-    expect(pingResult.result).toBe('PONG');
-    expect(setResult.result).toBe('OK');
+    await provider.executeCommand({ databaseId, command: 'set', args: ['session:1', 'active'] });
+    const { result } = await provider.executeCommand({ databaseId, command: 'GET', args: ['session:1'] });
+    expect(result).toBe('active');
+    await expect(provider.executeCommand({ databaseId, command: 'nope', args: [] })).rejects.toThrow(/unknown/);
   });
 
-  it('reports a healthy mock runtime', async () => {
+  it('reports usage counters that grow with traffic', async () => {
     const provider = new MockProvisioningProvider();
-    const health = await provider.checkHealth({
-      databaseId: 'db_123',
-      password: 'secret',
-    });
-
-    expect(health.status).toBe('ready');
-    expect(health.ok).toBe(true);
-    expect(health.response).toBe('PONG');
+    const before = await provider.getStats(databaseId);
+    await provider.executeCommand({ databaseId, command: 'incr', args: ['visits'] });
+    await provider.executeCommand({ databaseId, command: 'ping', args: [] });
+    const after = await provider.getStats(databaseId);
+    expect(after.commands - before.commands).toBe(1);
+    expect(after.runId).toBe(before.runId);
   });
 });

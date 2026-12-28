@@ -6,5 +6,6 @@ export const baseIgnores = {
     '**/coverage/**',
     '**/generated/**',
     '**/*.config.js',
+    '**/next-env.d.ts',
   ],
 };

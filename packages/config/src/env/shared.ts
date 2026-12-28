@@ -21,7 +21,7 @@ function isPrivateIpv4(hostname: string) {
     return true;
   }
 
-  const match = hostname.match(/^172\.(\d{1,3})\./);
+  const match = /^172\.(\d{1,3})\./.exec(hostname);
   if (!match) {
     return false;
   }
@@ -38,8 +38,34 @@ export function isLoopbackOrPrivateHost(hostname: string) {
     normalized === '127.0.0.1' ||
     normalized === '::1' ||
     normalized === '[::1]' ||
+    !normalized.includes('.') ||
     isPrivateIpv4(normalized)
   );
+}
+
+/**
+ * Parses boolean environment variables. `z.coerce.boolean()` must not be used for
+ * this: it treats every non-empty string, including "false", as true.
+ */
+export function booleanFlag(defaultValue: boolean) {
+  return z
+    .enum(['true', 'false', '1', '0', 'yes', 'no', 'on', 'off', ''])
+    .optional()
+    .transform((value) => (value ? ['true', '1', 'yes', 'on'].includes(value) : defaultValue));
+}
+
+/** Parses a comma-separated list of email addresses into normalized form. */
+export function emailList() {
+  return z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string().email()));
 }
 
 export function looksLikePlaceholder(value: string) {

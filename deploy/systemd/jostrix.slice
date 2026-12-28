@@ -1,0 +1,6 @@
+[Unit]
+Description=Memory and CPU share for all JoStrix containers
+
+[Slice]
+MemoryMax=__MEMORY_LIMIT_MB__M
+CPUWeight=50

@@ -7,7 +7,6 @@
   "types": "dist/apps/runtime-agent/src/server.d.ts",
   "scripts": {
     "dev": "node --watch --import tsx src/server.ts",
-    "prestart": "node ../../scripts/preflight-production.mjs --service runtime-agent",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/apps/runtime-agent/src/server.js",
     "lint": "eslint src --ext .ts",

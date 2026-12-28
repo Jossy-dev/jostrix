@@ -1,16 +1,19 @@
 export const queueNames = {
   provisioning: 'jostrix.provisioning',
-  metering: 'jostrix.metering',
+  maintenance: 'jostrix.maintenance',
 } as const;
 
-export type ProvisioningJobPayload = {
+export interface ProvisioningJobPayload {
   taskId: string;
-  databaseId: string;
-  type: 'CREATE_DATABASE' | 'DELETE_DATABASE' | 'ROTATE_CREDENTIALS';
-};
+}
 
-export type MeteringJobPayload = {
-  databaseId: string;
-  usageEventId: string;
-  bucketStart: string;
-};
+/** Retries cover short outages. The task id doubles as job id so a task is never queued twice. */
+export function provisioningJobOptions(taskId: string) {
+  return {
+    jobId: taskId,
+    attempts: 4,
+    backoff: { type: 'exponential', delay: 3_000 },
+    removeOnComplete: true,
+    removeOnFail: true,
+  };
+}

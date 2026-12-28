@@ -1,11 +1,14 @@
 export type PlanKey = 'free' | 'usage' | 'fixed' | 'enterprise';
 
-export type PlanPolicy = {
+export interface PlanPolicy {
   key: PlanKey;
   name: string;
   tagline: string;
   monthlyPriceUsd: number;
+  /** Total storage included across the workspace. */
   storageMb: number;
+  /** Memory limit applied to each individual database. */
+  databaseMemoryMb: number;
   monthlyCommands: number;
   monthlyBandwidthMb: number;
   maxDatabases: number;
@@ -15,15 +18,16 @@ export type PlanPolicy = {
   storageOveragePerGbUsd?: number;
   highlight?: boolean;
   enterpriseContact?: boolean;
-};
+}
 
 export const planCatalog: Record<PlanKey, PlanPolicy> = {
   free: {
     key: 'free',
     name: 'Free',
-    tagline: 'Ship prototypes and personal tools with secure defaults.',
+    tagline: 'For trying things out and personal projects.',
     monthlyPriceUsd: 0,
-    storageMb: 256,
+    storageMb: 128,
+    databaseMemoryMb: 64,
     monthlyCommands: 500_000,
     monthlyBandwidthMb: 1_024,
     maxDatabases: 2,
@@ -33,9 +37,10 @@ export const planCatalog: Record<PlanKey, PlanPolicy> = {
   usage: {
     key: 'usage',
     name: 'Usage-Based',
-    tagline: 'Pay for what you use with clear command and storage pricing.',
+    tagline: 'For apps with traffic that changes.',
     monthlyPriceUsd: 0,
     storageMb: 4_096,
+    databaseMemoryMb: 256,
     monthlyCommands: 25_000_000,
     monthlyBandwidthMb: 51_200,
     maxDatabases: 25,
@@ -48,9 +53,10 @@ export const planCatalog: Record<PlanKey, PlanPolicy> = {
   fixed: {
     key: 'fixed',
     name: 'Fixed',
-    tagline: 'Predictable monthly pricing for production applications.',
+    tagline: 'For production apps that need a fixed bill.',
     monthlyPriceUsd: 149,
     storageMb: 16_384,
+    databaseMemoryMb: 1_024,
     monthlyCommands: 150_000_000,
     monthlyBandwidthMb: 153_600,
     maxDatabases: 75,
@@ -60,9 +66,10 @@ export const planCatalog: Record<PlanKey, PlanPolicy> = {
   enterprise: {
     key: 'enterprise',
     name: 'Enterprise',
-    tagline: 'Private networking, advanced controls, and custom architecture.',
+    tagline: 'For needs beyond the Fixed plan.',
     monthlyPriceUsd: 0,
     storageMb: 131_072,
+    databaseMemoryMb: 4_096,
     monthlyCommands: 1_000_000_000,
     monthlyBandwidthMb: 1_048_576,
     maxDatabases: 500,
@@ -71,6 +78,21 @@ export const planCatalog: Record<PlanKey, PlanPolicy> = {
     enterpriseContact: true,
   },
 };
+
+export function resolvePlan(planKey: string | null | undefined): PlanPolicy {
+  return planCatalog[planKey as PlanKey] ?? planCatalog.free;
+}
+
+/** Plans with overage pricing are billed for extra commands instead of being cut off. */
+export function isOverQuota(plan: PlanPolicy, usage: { commands: number; bandwidthMb: number }) {
+  const commandsExhausted = !plan.overagePer100kCommandsUsd && usage.commands >= plan.monthlyCommands;
+  return commandsExhausted || usage.bandwidthMb >= plan.monthlyBandwidthMb;
+}
+
+/** Usage is counted per calendar month in UTC. */
+export function usagePeriodStart(now = new Date()) {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+}
 
 export function estimateUsageInvoice(planKey: PlanKey, commandCount: number, storageMb: number) {
   const plan = planCatalog[planKey];

@@ -1,6 +1,6 @@
 import { defaultLaunchRegion, planCatalog, rolePermissions } from '@jostrix/config';
 import { prisma } from './client.js';
-import { PrismaClient, ProvisioningProvider } from '#generated-client';
+import { type PrismaClient, ProvisioningProvider } from '#generated-client';
 
 export interface ControlPlaneBootstrapState {
   ready: boolean;
@@ -42,7 +42,7 @@ async function upsertPermissions(client: PrismaClient) {
 }
 
 async function upsertRoles(client: PrismaClient, permissionIds: Map<string, string>) {
-  for (const [roleKey, permissions] of Object.entries(rolePermissions) as Array<[string, string[]]>) {
+  for (const [roleKey, permissions] of Object.entries(rolePermissions) as [string, string[]][]) {
     const roleKeyString = String(roleKey);
 
     const role = await client.roleDefinition.upsert({
@@ -82,7 +82,7 @@ async function upsertRoles(client: PrismaClient, permissionIds: Map<string, stri
 }
 
 async function upsertPlans(client: PrismaClient) {
-  const plans = Object.values(planCatalog) as Array<(typeof planCatalog)[keyof typeof planCatalog]>;
+  const plans = Object.values(planCatalog);
 
   for (const plan of plans) {
     await client.subscriptionPlan.upsert({
@@ -112,7 +112,17 @@ async function upsertPlans(client: PrismaClient) {
   }
 }
 
-async function upsertDefaultRuntimeTopology(client: PrismaClient) {
+export interface RuntimeHostSettings {
+  /** Stable identifier of the machine that runs customer databases. */
+  hostname: string;
+  /** Memory that may be promised to customer databases on that machine. */
+  capacityMb: number;
+  capacityCpu: number;
+}
+
+const developmentHost: RuntimeHostSettings = { hostname: 'local', capacityMb: 8_192, capacityCpu: 4 };
+
+async function upsertDefaultRuntimeTopology(client: PrismaClient, host: RuntimeHostSettings) {
   const region = await client.databaseRegion.upsert({
     where: { code: defaultLaunchRegion.code },
     update: {
@@ -132,35 +142,20 @@ async function upsertDefaultRuntimeTopology(client: PrismaClient) {
 
   const hostData = {
     regionId: region.id,
-    name: 'contabo-primary-1',
-    publicAddress: '127.0.0.1',
-    privateAddress: '127.0.0.1',
+    name: host.hostname,
     provider: ProvisioningProvider.DOCKER,
-    capacityCpu: 8,
-    capacityMb: 16_384,
+    capacityCpu: host.capacityCpu,
+    capacityMb: host.capacityMb,
     isActive: true,
   };
-
-  const existingHost = await client.deploymentHost.findFirst({
-    where: {
-      hostname: 'contabo-primary-1',
-    },
-  });
+  const existingHost = await client.deploymentHost.findFirst({ where: { hostname: host.hostname } });
 
   if (existingHost) {
-    await client.deploymentHost.update({
-      where: { id: existingHost.id },
-      data: hostData,
-    });
+    await client.deploymentHost.update({ where: { id: existingHost.id }, data: hostData });
     return;
   }
 
-  await client.deploymentHost.create({
-    data: {
-      ...hostData,
-      hostname: 'contabo-primary-1',
-    },
-  });
+  await client.deploymentHost.create({ data: { ...hostData, hostname: host.hostname } });
 }
 
 async function computeBootstrapState(client: PrismaClient): Promise<ControlPlaneBootstrapState> {
@@ -194,11 +189,15 @@ async function computeBootstrapState(client: PrismaClient): Promise<ControlPlane
   };
 }
 
-async function runBootstrap(client: PrismaClient) {
+/** Creates or updates the roles, plans, region and host that the control plane depends on. */
+export async function runControlPlaneBootstrap(
+  client: PrismaClient = prisma,
+  host: RuntimeHostSettings = developmentHost,
+) {
   const permissionIds = await upsertPermissions(client);
   await upsertRoles(client, permissionIds);
   await upsertPlans(client);
-  await upsertDefaultRuntimeTopology(client);
+  await upsertDefaultRuntimeTopology(client, host);
   return computeBootstrapState(client);
 }
 
@@ -213,19 +212,17 @@ export async function ensureControlPlaneBootstrap(client: PrismaClient = prisma)
       return currentState;
     }
 
-    return runBootstrap(client);
+    return runControlPlaneBootstrap(client);
   };
 
   if (client !== prisma) {
     return ensureBootstrap();
   }
 
-  if (!bootstrapPromise) {
-    bootstrapPromise = ensureBootstrap().catch((error) => {
-      bootstrapPromise = null;
-      throw error;
-    });
-  }
+  bootstrapPromise ??= ensureBootstrap().catch((error: unknown) => {
+    bootstrapPromise = null;
+    throw error;
+  });
 
   return bootstrapPromise;
 }

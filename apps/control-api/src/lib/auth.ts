@@ -7,11 +7,11 @@ const CSRF_COOKIE = 'jostrix_csrf';
 const REFRESH_COOKIE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const ACCESS_COOKIE_TTL_MS = 1000 * 60 * 60;
 
-export type AuthSessionCookies = {
+export interface AuthSessionCookies {
   accessToken: string;
   refreshToken: string;
   expiresAt?: Date | null;
-};
+}
 
 export function authCookieNames() {
   return {

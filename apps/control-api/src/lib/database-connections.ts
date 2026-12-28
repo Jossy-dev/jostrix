@@ -1,12 +1,12 @@
 const maskedSecret = '••••••••';
 
-type DatabaseEndpointShape = {
+interface DatabaseEndpointShape {
   id: string;
   endpointHost?: string | null;
   endpointPort?: number | null;
   tlsEndpointHost?: string | null;
   tlsEndpointPort?: number | null;
-};
+}
 
 function buildRedisConnectionString(
   protocol: 'redis' | 'rediss',
@@ -26,7 +26,8 @@ function buildPreviewConnectionString(
 }
 
 export function buildRestUrl(controlApiUrl: string, databaseId: string) {
-  return new URL(`/rest/${databaseId}`, controlApiUrl).toString();
+  // The API may live under a path such as https://example.com/api, which `new URL` would drop.
+  return `${controlApiUrl.replace(/\/+$/, '')}/rest/${databaseId}`;
 }
 
 export function buildDatabaseConnectionBundle(

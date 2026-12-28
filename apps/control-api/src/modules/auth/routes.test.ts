@@ -19,8 +19,9 @@ const sendPasswordResetEmail = vi.fn();
 const signInWithEmailPassword = vi.fn();
 const signOutSession = vi.fn();
 const signUpWithEmailPassword = vi.fn();
-const updatePasswordWithSessionTokens = vi.fn();
-const updatePasswordWithRecovery = vi.fn();
+const resendVerificationEmail = vi.fn();
+const startPasswordRecovery = vi.fn();
+const updatePassword = vi.fn();
 const verifyOtpToken = vi.fn();
 const refreshSessionFromCookies = vi.fn();
 const getUserFromAccessToken = vi.fn();
@@ -39,8 +40,9 @@ vi.mock('../../lib/supabase.js', () => ({
   signInWithEmailPassword,
   signOutSession,
   signUpWithEmailPassword,
-  updatePasswordWithSessionTokens,
-  updatePasswordWithRecovery,
+  resendVerificationEmail,
+  startPasswordRecovery,
+  updatePassword,
   verifyOtpToken,
   refreshSessionFromCookies,
   getUserFromAccessToken,
@@ -95,7 +97,7 @@ async function createTestApp() {
   const { authRoutes } = await import('./routes.js');
 
   const app = Fastify();
-  await app.register(cookie as any, {
+  await app.register(cookie, {
     secret: process.env.COOKIE_SECRET!,
     hook: 'onRequest',
   });
@@ -108,17 +110,17 @@ async function createTestApp() {
 describe('authRoutes', () => {
   beforeEach(() => {
     vi.resetModules();
-    vi.clearAllMocks();
+    vi.resetAllMocks();
 
     process.env.NODE_ENV = 'test';
     process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/jostrix';
     process.env.QUEUE_REDIS_URL = 'redis://127.0.0.1:6379';
     process.env.SUPABASE_URL = 'https://jostrix.supabase.co';
     process.env.SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_test_key_12345678901234567890';
-    process.env.JWT_SECRET = 'j'.repeat(32);
     process.env.COOKIE_SECRET = 'c'.repeat(32);
     process.env.ENCRYPTION_KEY = 'e'.repeat(16);
     process.env.INTERNAL_API_TOKEN = 'internal-token-123456';
+    process.env.ADMIN_EMAILS = 'owner@example.com';
     process.env.WEB_URL = 'http://localhost:3000';
     process.env.CONTROL_API_URL = 'http://localhost:4000';
     process.env.RUNTIME_AGENT_URL = 'https://runtime.jostrix.test';
@@ -200,7 +202,7 @@ describe('authRoutes', () => {
     expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({
       message:
-        'Your auth account was created, but JoStrix could not finish workspace setup. Please sign in again to retry.',
+        'Your account was created, but its workspace was not. Sign in to finish.',
     });
 
     await app.close();
@@ -245,7 +247,83 @@ describe('authRoutes', () => {
     await app.close();
   });
 
-  it('hydrates /me from Supabase session cookies', async () => {
+  it('uses a valid access token without spending the refresh token', async () => {
+    getUserFromAccessToken.mockResolvedValue(authUser);
+    ensureControlPlaneIdentity.mockResolvedValue(controlPlaneIdentity);
+    prismaMock.user.findUniqueOrThrow.mockResolvedValue({
+      ...controlPlaneIdentity.user,
+      memberships: [controlPlaneIdentity.membership],
+    });
+    const app = await createTestApp();
+    const cookies = {
+      jostrix_access_token: authSession.accessToken,
+      jostrix_refresh_token: authSession.refreshToken,
+    };
+
+    const first = await app.inject({ method: 'GET', url: '/me', cookies });
+    await app.inject({ method: 'GET', url: '/me', cookies });
+
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ user: { isAdmin: true } });
+    expect(refreshSessionFromCookies).not.toHaveBeenCalled();
+    expect(getUserFromAccessToken).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it('keeps the session when Supabase is unreachable', async () => {
+    getUserFromAccessToken.mockRejectedValue(new Error('network down'));
+    const app = await createTestApp();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/me',
+      cookies: {
+        jostrix_access_token: authSession.accessToken,
+        jostrix_refresh_token: authSession.refreshToken,
+      },
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(response.headers['set-cookie']).toBeUndefined();
+    await app.close();
+  });
+
+  it('shares one refresh between requests that arrive together', async () => {
+    refreshSessionFromCookies.mockResolvedValue({ user: authUser, session: authSession });
+    ensureControlPlaneIdentity.mockResolvedValue(controlPlaneIdentity);
+    prismaMock.user.findUniqueOrThrow.mockResolvedValue({
+      ...controlPlaneIdentity.user,
+      memberships: [controlPlaneIdentity.membership],
+    });
+    const app = await createTestApp();
+    const request = () =>
+      app.inject({ method: 'GET', url: '/me', cookies: { jostrix_refresh_token: 'single-use' } });
+
+    const responses = await Promise.all([request(), request(), request()]);
+
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200, 200]);
+    expect(refreshSessionFromCookies).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it('rejects a disabled user', async () => {
+    getUserFromAccessToken.mockResolvedValue(authUser);
+    ensureControlPlaneIdentity.mockRejectedValue(Object.assign(new Error('Disabled'), { statusCode: 423 }));
+    const app = await createTestApp();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/me',
+      cookies: { jostrix_access_token: authSession.accessToken },
+    });
+
+    expect(response.statusCode).toBe(423);
+    await app.close();
+  });
+
+  it('refreshes an expired access token and stores the new cookies', async () => {
+    const { SupabaseAuthServiceError } = await import('../../lib/supabase.js');
+    getUserFromAccessToken.mockRejectedValue(new SupabaseAuthServiceError('expired', 401));
     refreshSessionFromCookies.mockResolvedValue({
       user: authUser,
       session: {
@@ -328,10 +406,7 @@ describe('authRoutes', () => {
   });
 
   it('rejects logout requests without a matching CSRF header', async () => {
-    refreshSessionFromCookies.mockResolvedValue({
-      user: authUser,
-      session: authSession,
-    });
+    getUserFromAccessToken.mockResolvedValue(authUser);
     ensureControlPlaneIdentity.mockResolvedValue(controlPlaneIdentity);
 
     const app = await createTestApp();
@@ -391,68 +466,79 @@ describe('authRoutes', () => {
     await app.close();
   });
 
-  it('resets the password with a Supabase recovery token and refreshes cookies', async () => {
-    updatePasswordWithRecovery.mockResolvedValue({
-      user: authUser,
-      session: authSession,
-    });
-    ensureControlPlaneIdentity.mockResolvedValue(controlPlaneIdentity);
-
+  it('opens the session behind a reset link without signing anyone in', async () => {
+    startPasswordRecovery.mockResolvedValue(authSession);
     const app = await createTestApp();
 
     const response = await app.inject({
       method: 'POST',
-      url: '/auth/reset-password',
-      payload: {
-        tokenHash: 'recovery-token-hash',
-        type: 'recovery',
-        password: 'StrongerPass12345',
-      },
+      url: '/auth/recovery-session',
+      payload: { tokenHash: 'recovery-token-hash' },
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      reset: true,
-      user: {
-        email: 'owner@example.com',
-      },
+    expect(response.json()).toEqual({
+      accessToken: authSession.accessToken,
+      refreshToken: authSession.refreshToken,
     });
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(startPasswordRecovery).toHaveBeenCalledWith('recovery-token-hash');
+    await app.close();
+  });
+
+  it('saves the new password and signs the user in', async () => {
+    updatePassword.mockResolvedValue({ user: authUser, session: authSession });
+    ensureControlPlaneIdentity.mockResolvedValue(controlPlaneIdentity);
+    const app = await createTestApp();
+    const payload = {
+      accessToken: authSession.accessToken,
+      refreshToken: authSession.refreshToken,
+      password: 'StrongerPass12345',
+    };
+
+    const response = await app.inject({ method: 'POST', url: '/auth/reset-password', payload });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ reset: true, user: { email: 'owner@example.com' } });
+    expect(updatePassword).toHaveBeenCalledWith(payload);
     expect(response.headers['set-cookie']).toEqual(
       expect.arrayContaining([
         expect.stringContaining('jostrix_access_token=access-token-1'),
         expect.stringContaining('jostrix_refresh_token=refresh-token-1'),
       ]),
     );
-
     await app.close();
   });
 
-  it('resets the password from a Supabase recovery session payload', async () => {
-    updatePasswordWithSessionTokens.mockResolvedValue({
-      user: authUser,
-      session: authSession,
-    });
-    ensureControlPlaneIdentity.mockResolvedValue(controlPlaneIdentity);
-
+  it('sends the verification link again, back to the right page', async () => {
     const app = await createTestApp();
 
     const response = await app.inject({
       method: 'POST',
-      url: '/auth/reset-password',
-      payload: {
-        accessToken: authSession.accessToken,
-        refreshToken: authSession.refreshToken,
-        password: 'StrongerPass12345',
-      },
+      url: '/auth/resend-verification',
+      payload: { email: 'owner@example.com' },
     });
 
     expect(response.statusCode).toBe(200);
-    expect(updatePasswordWithSessionTokens).toHaveBeenCalledWith({
-      accessToken: authSession.accessToken,
-      refreshToken: authSession.refreshToken,
-      password: 'StrongerPass12345',
+    expect(resendVerificationEmail).toHaveBeenCalledWith({
+      email: 'owner@example.com',
+      redirectTo: 'http://localhost:3000/verify-email',
+    });
+    await app.close();
+  });
+
+  it('lets an account with a short, older password sign in', async () => {
+    signInWithEmailPassword.mockResolvedValue({ user: authUser, session: authSession });
+    ensureControlPlaneIdentity.mockResolvedValue(controlPlaneIdentity);
+    const app = await createTestApp();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email: 'owner@example.com', password: 'short1' },
     });
 
+    expect(response.statusCode).toBe(200);
     await app.close();
   });
 });

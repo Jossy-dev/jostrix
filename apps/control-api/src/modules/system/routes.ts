@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { Redis } from 'ioredis';
 import { prisma, readControlPlaneBootstrapState } from '@jostrix/db';
 import { env } from '../../env.js';
+import { logger } from '../../lib/logger.js';
 
 async function checkPostgres() {
   const startedAt = performance.now();
@@ -13,10 +14,10 @@ async function checkPostgres() {
       durationMs: Number((performance.now() - startedAt).toFixed(2)),
     };
   } catch (error) {
+    logger.warn({ err: error }, 'Readiness check failed');
     return {
       ok: false,
       durationMs: Number((performance.now() - startedAt).toFixed(2)),
-      error: error instanceof Error ? error.message : 'Unknown database error',
     };
   }
 }
@@ -42,10 +43,10 @@ async function checkQueueRedis() {
       durationMs: Number((performance.now() - startedAt).toFixed(2)),
     };
   } catch (error) {
+    logger.warn({ err: error }, 'Readiness check failed');
     return {
       ok: false,
       durationMs: Number((performance.now() - startedAt).toFixed(2)),
-      error: error instanceof Error ? error.message : 'Unknown queue Redis error',
     };
   } finally {
     try {
@@ -75,21 +76,20 @@ async function checkRuntimeDependency() {
       },
       signal: AbortSignal.timeout(5_000),
     });
-    const body = await response.json().catch(() => null);
+    const body = (await response.json().catch(() => null)) as { ready?: boolean } | null;
 
     return {
       ok: response.ok && body?.ready !== false,
       mode: env.PROVISIONING_PROVIDER,
       durationMs: Number((performance.now() - startedAt).toFixed(2)),
       statusCode: response.status,
-      details: body,
     };
   } catch (error) {
+    logger.warn({ err: error }, 'Readiness check failed');
     return {
       ok: false,
       mode: env.PROVISIONING_PROVIDER,
       durationMs: Number((performance.now() - startedAt).toFixed(2)),
-      error: error instanceof Error ? error.message : 'Unknown runtime-agent error',
     };
   }
 }
@@ -105,16 +105,16 @@ async function checkControlPlaneBootstrap() {
       details: state,
     };
   } catch (error) {
+    logger.warn({ err: error }, 'Readiness check failed');
     return {
       ok: false,
       durationMs: Number((performance.now() - startedAt).toFixed(2)),
-      error: error instanceof Error ? error.message : 'Unknown bootstrap error',
     };
   }
 }
 
 export const systemRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/health', { schema: { tags: ['system'], summary: 'Liveness and readiness check' } }, async () => {
+  app.get('/health', { schema: { tags: ['system'], summary: 'Liveness check' } }, () => {
     return {
       ok: true,
       service: 'jostrix-control-api',
@@ -144,34 +144,5 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
         bootstrap,
       },
     });
-  });
-
-  app.get('/metrics', { schema: { tags: ['system'], summary: 'Metrics scaffold endpoint' } }, async (_request, reply) => {
-    reply.type('text/plain; version=0.0.4');
-    return [
-      '# HELP jostrix_control_plane_up Control plane readiness',
-      '# TYPE jostrix_control_plane_up gauge',
-      'jostrix_control_plane_up 1',
-    ].join('\n');
-  });
-
-  app.get('/audit-logs', { schema: { tags: ['system'], summary: 'List recent audit events' } }, async (request) => {
-    const auth = await request.requireAuth();
-    const logs = await prisma.auditLog.findMany({
-      where: { organizationId: auth.organizationId },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
-
-    return {
-      items: logs.map((log) => ({
-        id: log.id,
-        action: log.action,
-        targetType: log.targetType,
-        targetId: log.targetId,
-        createdAt: log.createdAt.toISOString(),
-        metadata: log.metadata,
-      })),
-    };
   });
 };

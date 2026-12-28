@@ -43,3 +43,18 @@ export function parseSupabaseRedirectHash(hash: string) {
     error: null,
   };
 }
+
+/** Where a link from an email should have led, or null when the hash is an ordinary page anchor. */
+export function authLinkDestination(hash: string) {
+  const { session, error } = parseSupabaseRedirectHash(hash);
+  if (error) {
+    return '/login?notice=link-expired';
+  }
+  if (!session) {
+    return null;
+  }
+
+  // Invited people have no password yet, so they choose one too.
+  const choosesPassword = session.type === 'recovery' || session.type === 'invite';
+  return `${choosesPassword ? '/reset-password' : '/verify-email'}${hash}`;
+}

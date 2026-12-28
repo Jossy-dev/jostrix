@@ -43,6 +43,6 @@ if (!existsSync(envFilePath)) {
 
 run(process.execPath, [path.join(executionRoot, 'scripts', 'prisma-local.mjs'), 'generate'], dbCwd);
 run(process.execPath, [path.join(executionRoot, 'scripts', 'prisma-local.mjs'), 'migrate', 'deploy'], dbCwd);
-run(process.execPath, ['--env-file=../../.env', '--import', 'tsx', 'prisma/seed.ts'], dbCwd);
+run(process.execPath, ['--env-file=../../.env', '--import', 'tsx', 'src/bootstrap-cli.ts'], dbCwd);
 
 console.log('JoStrix local database is ready.');

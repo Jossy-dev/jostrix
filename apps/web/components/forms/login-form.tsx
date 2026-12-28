@@ -2,85 +2,98 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '@jostrix/ui';
-import { apiRequest } from '@/lib/api';
-import { toast } from 'sonner';
+import { Button, Input } from '@jostrix/ui';
+import { emailField } from '@/lib/account-fields';
+import { ApiError, apiRequest } from '@/lib/api';
+import { AuthCard, authLinkClass } from './auth-card';
+import { FormError, FormField, PasswordInput } from './form-field';
 
 const schema = z.object({
-  email: z.string().email(),
-  password: z.string().min(10),
+  email: emailField,
+  password: z.string().min(1, 'Enter your password.'),
 });
 
-type FormValues = z.infer<typeof schema>;
+function verifyEmailPath(email: string) {
+  return `/verify-email?email=${encodeURIComponent(email)}`;
+}
 
-export function LoginForm({ redirectTo = '/app' }: { redirectTo?: string }) {
+export function LoginForm({ redirectTo, notice }: { redirectTo: string; notice?: string | undefined }) {
   const router = useRouter();
-  const form = useForm<FormValues>({
+  const queryClient = useQueryClient();
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
+  const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: {
-      email: '',
-      password: '',
-    },
+    defaultValues: { email: '', password: '' },
   });
+  const { errors, isSubmitting } = form.formState;
 
   const onSubmit = form.handleSubmit(async (values) => {
+    setUnconfirmedEmail(null);
     try {
       const result = await apiRequest<{ needsEmailVerification: boolean }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify(values),
         skipCsrf: true,
       });
-      toast.success(
-        result.needsEmailVerification
-          ? 'Signed in. Please confirm your email if you have not already.'
-          : 'Welcome back to JoStrix.',
-      );
-      router.push(result.needsEmailVerification ? `/verify-email?email=${encodeURIComponent(values.email)}` : redirectTo);
+      queryClient.clear();
+      router.push(result.needsEmailVerification ? verifyEmailPath(values.email) : redirectTo);
       router.refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to sign in');
+      if (error instanceof ApiError && error.status === 403) {
+        setUnconfirmedEmail(values.email);
+      }
+      form.setError('root', { message: error instanceof Error ? error.message : 'Unable to sign in.' });
     }
   });
 
   return (
-    <Card className="w-full max-w-md">
-      <CardHeader>
-        <CardTitle>Sign in</CardTitle>
-        <CardDescription>Access the JoStrix dashboard and managed database controls.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form className="space-y-4" onSubmit={(event) => void onSubmit(event)}>
-          <div className="space-y-2">
-            <label className="text-sm text-slate-300" htmlFor="email">
-              Email
-            </label>
-            <Input id="email" type="email" {...form.register('email')} />
-          </div>
-          <div className="space-y-2">
-            <label className="text-sm text-slate-300" htmlFor="password">
-              Password
-            </label>
-            <Input id="password" type="password" {...form.register('password')} />
-          </div>
-          <p className="text-xs text-slate-400">
-            Sign in with the email and password managed by your Supabase auth project.
-          </p>
-          <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
-            {form.formState.isSubmitting ? 'Signing in...' : 'Sign in'}
-          </Button>
-          <div className="flex items-center justify-between text-sm text-slate-400">
-            <Link href="/forgot-password" className="text-white hover:text-slate-200">
-              Forgot password?
+    <AuthCard title="Sign in">
+      <form className="space-y-4" noValidate onSubmit={(event) => void onSubmit(event)}>
+        {notice ? <p className="text-sm leading-6 text-warning">{notice}</p> : null}
+        <FormField id="email" label="Email" error={errors.email?.message}>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="username"
+            aria-invalid={Boolean(errors.email)}
+            aria-describedby="email-error"
+            {...form.register('email')}
+          />
+        </FormField>
+        <FormField id="password" label="Password" error={errors.password?.message}>
+          <PasswordInput
+            id="password"
+            autoComplete="current-password"
+            aria-invalid={Boolean(errors.password)}
+            aria-describedby="password-error"
+            {...form.register('password')}
+          />
+        </FormField>
+        <FormError>
+          {errors.root?.message}
+          {unconfirmedEmail ? (
+            <Link href={verifyEmailPath(unconfirmedEmail)} className="ml-1 text-ink underline">
+              Send the link again
             </Link>
-            <Link href="/signup" className="text-white hover:text-slate-200">
-              Create account
-            </Link>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
+          ) : null}
+        </FormError>
+        <Button type="submit" className="w-full" disabled={isSubmitting}>
+          {isSubmitting ? 'Signing in…' : 'Sign in'}
+        </Button>
+        <div className="flex items-center justify-between text-sm">
+          <Link href="/forgot-password" className={authLinkClass}>
+            Forgot password?
+          </Link>
+          <Link href="/signup" className={authLinkClass}>
+            Create account
+          </Link>
+        </div>
+      </form>
+    </AuthCard>
   );
 }

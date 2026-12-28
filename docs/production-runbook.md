@@ -1,272 +1,139 @@
 # Production Runbook
 
-This runbook is the step-by-step path for the stage-1 deployment:
+JoStrix runs on one Ubuntu or Debian server. Caddy serves HTTPS, Docker Compose runs the control plane, and every customer database gets its own container.
 
-- `apps/web` on Vercel
-- `apps/control-api` on Render
-- `apps/control-worker` on Render
-- `apps/runtime-agent` on Contabo
-- Supabase Auth + Supabase Postgres for auth and metadata
-- queue Redis on Render, Upstash, or Contabo
+```text
+internet ── 443 ──> Caddy ──> web            (127.0.0.1:4710)
+                       └────> control API     (127.0.0.1:4711, public path /api)
+internet ── 7400-7900 (TLS) ──> one Valkey container per customer database
 
-The MVP uses a REST-first public access model. Customer Redis-compatible runtimes stay private on the Contabo host.
-
-## 1. Fill production environment variables
-
-Before deploying, replace every documentation placeholder. The common ones are:
-
-- `app.your-domain.com`
-- `api.your-domain.com`
-- `runtime.your-domain.com`
-- `<project-ref>.supabase.co`
-- `smoke-user@example.com`
-- any token or secret value that still looks like `replace-me`, `changeme`, `dummy`, or `placeholder`
-
-Each production service now fails fast at startup if these placeholder values are still present.
-
-### Control API on Render
-
-Required:
-
-- `NODE_ENV=production`
-- `WEB_URL=https://app.your-domain.com`
-- `CONTROL_API_URL=https://api.your-domain.com`
-- `DATABASE_URL=<Supabase Prisma runtime connection string>`
-- `DIRECT_URL=<Supabase Prisma migration connection string>`
-- `QUEUE_REDIS_URL=<queue Redis connection string>`
-- `SUPABASE_URL=https://<project-ref>.supabase.co`
-- `SUPABASE_PUBLISHABLE_KEY=<publishable key>`
-- `JWT_SECRET=<32+ chars>`
-- `COOKIE_SECRET=<32+ chars>`
-- `ENCRYPTION_KEY=<strong app encryption key>`
-- `INTERNAL_API_TOKEN=<internal control-plane token>`
-- `PROVISIONING_PROVIDER=agent`
-- `RUNTIME_AGENT_URL=https://runtime.your-domain.com`
-- `RUNTIME_AGENT_TOKEN=<same runtime-agent token configured on Contabo>`
-
-Prisma connection guidance:
-
-- `DATABASE_URL` should be the connection string your running app uses
-- `DIRECT_URL` should be the connection string Prisma CLI uses for migrations
-- for your Render-based long-lived services, use the Supabase session pooler with SSL enabled for `DATABASE_URL`
-- prefer a true direct connection for `DIRECT_URL` if your host can reach it; otherwise use the session pooler there too
-
-Optional:
-
-- `STRIPE_SECRET_KEY`
-- `STRIPE_WEBHOOK_SECRET`
-- `STRIPE_FREE_PLAN_PRICE_ID`
-- `STRIPE_USAGE_PLAN_PRICE_ID`
-- `STRIPE_FIXED_PLAN_PRICE_ID`
-
-### Control Worker on Render
-
-Required:
-
-- `NODE_ENV=production`
-- `DATABASE_URL=<Supabase Postgres connection string>`
-- `QUEUE_REDIS_URL=<queue Redis connection string>`
-- `ENCRYPTION_KEY=<same encryption key as control-api>`
-- `INTERNAL_API_TOKEN=<same internal token>`
-- `CONTROL_API_URL=https://api.your-domain.com`
-- `PROVISIONING_PROVIDER=agent`
-- `RUNTIME_AGENT_URL=https://runtime.your-domain.com`
-- `RUNTIME_AGENT_TOKEN=<same runtime-agent token>`
-
-### Runtime Agent on Contabo
-
-Required:
-
-- `NODE_ENV=production`
-- `RUNTIME_AGENT_URL=https://runtime.your-domain.com`
-- `RUNTIME_AGENT_LISTEN_HOST=127.0.0.1`
-- `RUNTIME_AGENT_LISTEN_PORT=4300`
-- `RUNTIME_AGENT_TOKEN=<shared runtime-agent token>`
-- `RUNTIME_HOST_PROVIDER=docker`
-- `DOCKER_BINARY=docker`
-- `DOCKER_NETWORK=jostrix_runtime`
-- `DOCKER_RUNTIME_IMAGE=valkey/valkey:8.1.5-alpine`
-
-Recommended:
-
-- keep the runtime agent behind Nginx and restrict it to the control plane when possible
-- keep Redis ports closed publicly
-
-## 2. Apply the production migration
-
-The Render control API service is configured with:
-
-- `preDeployCommand: npm run prisma:migrate:deploy`
-
-That means each control API deploy applies committed Prisma migrations before the new release comes online.
-
-If you need to run it manually from a trusted shell:
-
-```bash
-npm run prisma:migrate:deploy
+control API, worker ──> runtime agent ──> Docker
+control API, worker ──> Postgres, queue    (private network, no public ports)
 ```
 
-Use committed migrations only in production. Do not use `prisma migrate dev` or `prisma db push` against production metadata.
+## Requirements
 
-## 3. Deploy order
+- A server you can reach over SSH as root, with about 600 MB of free memory plus swap.
+- Docker running on your own computer. The code is compiled there, because that needs more memory than a small server has.
+- A domain whose A records for both `example.com` and `www.example.com` point at the server.
+- Ports 80, 443 and 7400-7900 open in any firewall your hosting provider runs in front of the server.
+- A Supabase project. Under Authentication > URL Configuration set the Site URL to `https://example.com` and add these redirect URLs:
+  - `https://example.com/verify-email`
+  - `https://example.com/reset-password`
 
-1. Deploy `runtime-agent` on Contabo and verify:
+Supabase's built-in email sender only allows a few messages per hour. Configure your own SMTP server in Supabase before inviting real users.
+
+Some mail providers open links to scan them, which uses up Supabase's default one-time links before the reader clicks. To avoid that, set the link in these templates under Authentication > Email Templates:
+
+- Reset password: `{{ .SiteURL }}/reset-password?token_hash={{ .TokenHash }}&type=recovery`
+- Confirm signup: `{{ .SiteURL }}/verify-email?token_hash={{ .TokenHash }}&type=email`
+
+## Deploy
 
 ```bash
-curl https://runtime.your-domain.com/health
-curl https://runtime.your-domain.com/ready
+cp deploy/production.env.example deploy/production.env   # then fill it in, first time only
+npm run deploy
 ```
 
-2. Deploy `control-api` on Render.
+The same command installs the first version and every update. It:
 
-Verify:
+1. compiles the code on your computer and sends only the files that changed;
+2. installs Docker and Caddy if they are missing;
+3. builds the images on the server, which downloads the public dependencies itself;
+4. generates the server's passwords and keys on the first run and keeps them afterwards;
+5. adds a JoStrix site to Caddy without touching the other sites on the server;
+6. backs up the database, applies migrations, and restarts the services;
+7. waits until every health check passes and the public address answers.
+
+It stops with an error at the first step that fails. An update restarts the control plane for a few seconds. Customer databases keep running.
+
+## Administrators
+
+Everyone listed in `ADMIN_EMAILS` can open **Service admin** (`/app/admin`) after signing up and confirming that email address. Administrators can change a workspace's plan, suspend, resume or delete databases, disable users, and answer messages from the contact form. To change the list, edit `deploy/production.env` and deploy again.
+
+## Contact form
+
+Messages sent at `/contact` are stored in the database and appear under **Messages** in Service admin.
+
+[Cloudflare Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile) keeps bots out, and each address can send five messages every ten minutes. The form stays closed until Turnstile is set up:
+
+1. In Cloudflare, open **Turnstile**, add a widget in **Managed** mode, and enter your domain as its hostname.
+2. Copy the site key and secret key to `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` in `deploy/production.env`.
+3. Run `npm run deploy`.
+
+To get a phone notification for each message, install the [ntfy](https://ntfy.sh) app, subscribe to a long random topic name, and set `NTFY_TOPIC_URL=https://ntfy.sh/<topic>`. Notifications only say that a message arrived, because anyone who knows the topic name can read them.
+
+Local development uses Cloudflare's public test keys, which let everyone through. Production refuses to start with them.
+
+## Payments
+
+Paid plans stay closed until Stripe is configured. Customers then see **Contact us** in place of a buy button.
+
+1. In Stripe, create a recurring price for the Usage-Based and Fixed plans.
+2. Add a webhook endpoint for `https://<your domain>/api/billing/webhook` with the events `customer.subscription.created`, `customer.subscription.updated` and `customer.subscription.deleted`.
+3. Turn on the customer portal, so that customers can change cards and cancel.
+4. Fill in `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_USAGE_PLAN_PRICE_ID` and `STRIPE_FIXED_PLAN_PRICE_ID` in `deploy/production.env`, then run `npm run deploy`.
+
+Try it with Stripe's test mode first. Usage above the Usage-Based allowance is not sent to Stripe yet and has to be invoiced by hand.
+
+## Day-to-day commands on the server
+
+`jostrix` is Docker Compose with the right files already selected.
+
+| Task | Command |
+| --- | --- |
+| Service status | `jostrix ps` |
+| Follow logs | `jostrix logs --follow api worker agent` |
+| Dependency check | `curl -s http://127.0.0.1:4711/ready` |
+| Customer databases | `docker ps --filter label=jostrix.managed=true` |
+| Memory use | `docker stats --no-stream` |
+| Scheduled jobs | `systemctl list-timers 'jostrix-*'` |
+
+Everything lives in `/opt/jostrix`:
+
+| Path | Contents |
+| --- | --- |
+| `config.env` | Copy of `deploy/production.env` |
+| `secrets.env` | Generated once. **Keep a copy somewhere safe**: without `ENCRYPTION_KEY`, stored database credentials cannot be read |
+| `backups/` | Nightly control-plane backups, last 14 kept |
+| `tls/` | Certificate used by the customer databases, refreshed hourly from Caddy |
+
+## Smoke test
+
+Creates a project and database, uses REST and a Redis client, checks that usage was counted, rotates the credentials, and deletes everything again. It needs a confirmed account:
 
 ```bash
-curl https://api.your-domain.com/health
-curl https://api.your-domain.com/ready
-```
-
-3. Deploy `control-worker` on Render.
-
-4. Deploy `web` on Vercel with `NEXT_PUBLIC_API_BASE_URL` or equivalent app config pointed at the live control API.
-
-## 4. Run the production smoke test
-
-### Recommended path
-
-Use a dedicated verified smoke-test account.
-
-```bash
-SMOKE_BASE_URL=https://api.your-domain.com \
-SMOKE_MODE=login \
-SMOKE_EMAIL=smoke-user@example.com \
-SMOKE_PASSWORD='StrongPass123!' \
+SMOKE_BASE_URL=https://example.com/api \
+SMOKE_EMAIL=you@example.com \
+SMOKE_PASSWORD='...' \
 npm run smoke:e2e
 ```
 
-### First-time signup path
+## Usage and limits
+
+- The worker reads each database's own counters every 30 seconds, so REST and native Redis traffic are both counted.
+- Totals reset on the first of each month (UTC).
+- A Free workspace that uses up its allowance is suspended until the next month or an upgrade. Its data is kept.
+- `RUNTIME_HOST_CAPACITY_MB` is the memory that may be promised to databases. Creation is refused once it is used up.
+- `JOSTRIX_MEMORY_LIMIT_MB` caps all of JoStrix, so it cannot starve other applications on the server.
+
+## Recovery
+
+**Go back to the previous version.** The previous images stay on the server. Set `JOSTRIX_VERSION` in `/opt/jostrix/release.env` to the older tag shown by `docker images 'jostrix/*'`, then run `jostrix up --detach --wait`. Database migrations are not undone.
+
+**Restore the control-plane database.**
 
 ```bash
-SMOKE_BASE_URL=https://api.your-domain.com \
-SMOKE_MODE=signup \
-SMOKE_EMAIL=new-smoke-user@example.com \
-SMOKE_PASSWORD='StrongPass123!' \
-npm run smoke:e2e
+jostrix stop api worker
+gunzip -c /opt/jostrix/backups/<file>.sql.gz | jostrix exec -T postgres psql --username jostrix jostrix
+jostrix up --detach --wait
 ```
 
-If Supabase requires email verification, the script stops after signup and tells you to click the email confirmation link. After that, rerun in `login` mode.
+**Customer data** is stored in Docker volumes named `jostrix-data-<database id>` and written to disk every second. It is not part of the nightly backup, and backups stay on the same server, so also enable snapshots at your hosting provider.
 
-### What the smoke test proves
+## Security model
 
-- sign up or login
-- session + CSRF flow
-- project creation
-- database creation
-- provisioning to `READY`
-- REST `SET`
-- REST `GET`
-- REST `DEL`
-- credential rotation
-- runtime health check
-- database deletion
-
-## 5. Operational checks
-
-### Health endpoints
-
-Control API:
-
-- `GET /health` = liveness
-- `GET /ready` = Postgres + queue Redis + runtime-agent dependency check
-
-Runtime agent:
-
-- `GET /health` = liveness
-- `GET /ready` = Docker + runtime network readiness check
-
-### Logs
-
-Render:
-
-- check both the `control-api` and `control-worker` log streams after deploy
-- confirm the worker logs show `JoStrix control worker started`
-- confirm there are no repeated authentication, queue, or runtime-agent errors
-
-Contabo:
-
-```bash
-sudo systemctl status jostrix-runtime-agent --no-pager
-journalctl -u jostrix-runtime-agent -n 200 --no-pager
-sudo docker ps --filter label=jostrix.managed=true
-```
-
-### Restart behavior
-
-- runtime containers now start with `--restart unless-stopped`
-- `control-worker` exits on fatal unhandled errors so the hosting platform can restart it cleanly
-- `runtime-agent` should stay under `systemd` on Contabo
-- Render should restart the API and worker services automatically after failures
-
-### Failure handling
-
-- failed provisioning tasks mark the database `FAILED`
-- task error messages are stored on `ProvisioningTask.errorMessage`
-- runtime health checks update `Database.lastHealthCheckAt`
-- readiness endpoints return `503` when a dependency is unhealthy
-
-## 6. Backups and recovery plan
-
-### Metadata and auth
-
-Use Supabase-managed Postgres backups and point-in-time recovery for the control plane.
-
-### Runtime containers
-
-Each database now mounts a dedicated Docker volume:
-
-- volume name: `jostrix-data-<database-id>`
-
-That gives you persistent runtime storage and a clean backup target.
-
-Example backup command:
-
-```bash
-sudo mkdir -p /var/backups/jostrix
-sudo docker run --rm \
-  -v jostrix-data-<database-id>:/source:ro \
-  -v /var/backups/jostrix:/backup \
-  alpine sh -c 'cd /source && tar czf /backup/<database-id>-$(date +%Y%m%d%H%M%S).tgz .'
-```
-
-Example restore flow:
-
-```bash
-sudo docker stop jostrix-<database-id>
-sudo docker run --rm \
-  -v jostrix-data-<database-id>:/target \
-  -v /var/backups/jostrix:/backup \
-  alpine sh -c 'cd /target && tar xzf /backup/<archive>.tgz'
-sudo docker start jostrix-<database-id>
-```
-
-### VPS-level protection
-
-- use Contabo backups as coarse-grained host protection
-- do not treat VPS snapshots as the only database backup strategy
-- keep metadata backups and runtime volume backups separate
-
-### Queue Redis
-
-- treat queue Redis as infrastructure, not customer data
-- if queue Redis is lost, recreate it and let JoStrix rebuild future jobs from normal application activity
-- do not rely on queue Redis as the only record of provisioning state because the source of truth remains PostgreSQL
-
-## 7. Launch gate
-
-Call the MVP launch-ready only after all of these are true:
-
-- `https://api.your-domain.com/ready` returns `200`
-- `https://runtime.your-domain.com/ready` returns `200`
-- the smoke test passes end-to-end
-- provisioning and deletion both complete in the worker
-- at least one backup and one restore drill have been performed successfully
+- Only the runtime agent can reach Docker. It has no public port and requires a token, but anyone who controls it controls the server.
+- Customer containers run without root, with a read-only filesystem, no Linux capabilities, and fixed memory, CPU and process limits.
+- Customers cannot run administrative Redis commands. Passwords are stored as hashes inside the container.
+- Postgres and the queue are only reachable on a private Docker network.

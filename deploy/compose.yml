@@ -1,0 +1,188 @@
+# Production stack for one server. The `jostrix` command on the server wraps this file.
+name: jostrix
+
+x-service: &service
+  image: jostrix/services:${JOSTRIX_VERSION}
+  restart: unless-stopped
+  init: true
+  cgroup_parent: ${CONTROL_CGROUP_PARENT:-jostrix.slice}
+  # If the server runs out of memory, stop JoStrix before anything else that lives on it.
+  oom_score_adj: 300
+  security_opt: ['no-new-privileges:true']
+  cap_drop: ['ALL']
+  logging:
+    options:
+      max-size: 10m
+      max-file: '3'
+
+x-health: &health
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 60s
+  start_interval: 2s
+
+x-control-plane: &control-plane
+  NODE_ENV: production
+  NODE_OPTIONS: --max-old-space-size=160
+  DATABASE_URL: postgresql://jostrix:${POSTGRES_PASSWORD}@postgres:5432/jostrix?connection_limit=8
+  DIRECT_URL: postgresql://jostrix:${POSTGRES_PASSWORD}@postgres:5432/jostrix
+  QUEUE_REDIS_URL: redis://default:${QUEUE_PASSWORD}@queue:6379
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+  CONTROL_API_URL: https://${DOMAIN}/api
+  RUNTIME_AGENT_URL: http://agent:4300
+  RUNTIME_AGENT_TOKEN: ${RUNTIME_AGENT_TOKEN}
+  PROVISIONING_PROVIDER: agent
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:16-alpine
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    command:
+      - postgres
+      - -cshared_buffers=48MB
+      - -ceffective_cache_size=192MB
+      - -cmax_connections=30
+      - -cwork_mem=4MB
+      - -cmaintenance_work_mem=32MB
+      - -cjit=off
+    environment:
+      POSTGRES_USER: jostrix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: jostrix
+    volumes: ['postgres:/var/lib/postgresql/data']
+    networks: [data]
+    mem_limit: 256m
+    healthcheck:
+      <<: *health
+      test: ['CMD', 'pg_isready', '--username=jostrix', '--dbname=jostrix']
+
+  queue:
+    <<: *service
+    image: ${RUNTIME_IMAGE}
+    user: valkey:valkey
+    # The password is read from the environment so that it does not show up in process lists.
+    command:
+      - sh
+      - -c
+      - printf 'requirepass %s\nappendonly yes\nsave ""\nmaxmemory 48mb\nmaxmemory-policy noeviction\n' "$$QUEUE_PASSWORD" | exec valkey-server -
+    environment:
+      QUEUE_PASSWORD: ${QUEUE_PASSWORD}
+    volumes: ['queue:/data']
+    networks: [data]
+    mem_limit: 96m
+    healthcheck:
+      <<: *health
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$QUEUE_PASSWORD" valkey-cli ping | grep -q PONG']
+
+  migrate:
+    <<: *service
+    profiles: [release]
+    restart: 'no'
+    command:
+      - sh
+      - -c
+      - npx prisma migrate deploy --schema packages/db/prisma/schema.prisma && node packages/db/dist/src/bootstrap-cli.js
+    environment:
+      <<: *control-plane
+      # Prisma otherwise contacts its own servers to look for updates.
+      CHECKPOINT_DISABLE: '1'
+      RUNTIME_HOST_NAME: ${RUNTIME_HOST_NAME}
+      RUNTIME_HOST_CAPACITY_MB: ${RUNTIME_HOST_CAPACITY_MB}
+      RUNTIME_HOST_CAPACITY_CPU: ${RUNTIME_HOST_CAPACITY_CPU}
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *service
+    command: [node, apps/control-api/dist/apps/control-api/src/server.js]
+    environment:
+      <<: *control-plane
+      WEB_URL: https://${DOMAIN}
+      CONTROL_API_LISTEN_PORT: '4000'
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY}
+      COOKIE_SECRET: ${COOKIE_SECRET}
+      ADMIN_EMAILS: ${ADMIN_EMAILS}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      NTFY_TOPIC_URL: ${NTFY_TOPIC_URL:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_USAGE_PLAN_PRICE_ID: ${STRIPE_USAGE_PLAN_PRICE_ID:-}
+      STRIPE_FIXED_PLAN_PRICE_ID: ${STRIPE_FIXED_PLAN_PRICE_ID:-}
+    ports: ['127.0.0.1:${API_PORT:-4711}:4000']
+    networks: [data, control]
+    mem_limit: 320m
+    depends_on:
+      postgres: { condition: service_healthy }
+      queue: { condition: service_healthy }
+      agent: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test: ['CMD', 'wget', '-qO/dev/null', 'http://127.0.0.1:4000/health']
+
+  worker:
+    <<: *service
+    command: [node, apps/control-worker/dist/apps/control-worker/src/index.js]
+    environment: *control-plane
+    networks: [data, control]
+    mem_limit: 256m
+    depends_on:
+      postgres: { condition: service_healthy }
+      queue: { condition: service_healthy }
+      agent: { condition: service_healthy }
+
+  # The only service that can reach Docker. It has no public port and requires a token.
+  agent:
+    <<: *service
+    image: jostrix/agent:${JOSTRIX_VERSION}
+    command: [node, apps/runtime-agent/dist/apps/runtime-agent/src/server.js]
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=96
+      RUNTIME_AGENT_URL: http://agent:4300
+      RUNTIME_AGENT_TOKEN: ${RUNTIME_AGENT_TOKEN}
+      RUNTIME_ADMIN_SECRET: ${RUNTIME_ADMIN_SECRET}
+      RUNTIME_HOST_PROVIDER: docker
+      DOCKER_RUNTIME_IMAGE: ${RUNTIME_IMAGE}
+      DOCKER_NETWORK: jostrix_tenants
+      DOCKER_CONNECT_VIA: network
+      DOCKER_CGROUP_PARENT: ${TENANT_CGROUP_PARENT:-jostrix-tenants.slice}
+      DATABASE_PUBLIC_HOST: ${DOMAIN}
+      REDIS_BIND_HOST: 0.0.0.0
+      REDIS_TLS_ENABLED: 'true'
+      REDIS_TLS_CERT_DIR: ${TLS_DIR:-/opt/jostrix/tls}
+    volumes: ['/var/run/docker.sock:/var/run/docker.sock']
+    group_add: ['${DOCKER_GID}']
+    networks: [control, tenants]
+    mem_limit: 192m
+    healthcheck:
+      <<: *health
+      test: ['CMD', 'wget', '-qO/dev/null', 'http://127.0.0.1:4300/health']
+
+  web:
+    <<: *service
+    image: jostrix/web:${JOSTRIX_VERSION}
+    environment:
+      NODE_OPTIONS: --max-old-space-size=128
+    ports: ['127.0.0.1:${WEB_PORT:-4710}:3000']
+    networks: [control]
+    mem_limit: 256m
+    healthcheck:
+      <<: *health
+      test: ['CMD', 'wget', '-qO/dev/null', 'http://127.0.0.1:3000/login']
+
+networks:
+  data:
+    internal: true
+  control:
+  # Customer databases live here, away from the control plane's own data.
+  tenants:
+    name: jostrix_tenants
+
+volumes:
+  postgres:
+  queue:

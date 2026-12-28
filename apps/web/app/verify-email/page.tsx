@@ -1,5 +1,11 @@
+import type { Metadata } from 'next';
 import { VerifyEmailCard } from '@/components/forms/verify-email-card';
-import { PublicShell } from '@/components/layout/public-shell';
+import { AuthShell } from '@/components/layout/public-shell';
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+  title: 'Confirm email',
+};
 
 export default async function VerifyEmailPage({
   searchParams,
@@ -9,10 +15,12 @@ export default async function VerifyEmailPage({
   const { token_hash, token, type, email } = await searchParams;
 
   return (
-    <PublicShell>
-      <section className="mx-auto flex min-h-[calc(100vh-180px)] max-w-7xl items-center justify-center px-6 py-20">
-        <VerifyEmailCard tokenHash={token_hash ?? token ?? null} type={type ?? null} email={email ?? null} />
-      </section>
-    </PublicShell>
+    <AuthShell>
+      <VerifyEmailCard
+        tokenHash={token_hash ?? token ?? null}
+        type={type ?? null}
+        email={email ?? null}
+      />
+    </AuthShell>
   );
 }

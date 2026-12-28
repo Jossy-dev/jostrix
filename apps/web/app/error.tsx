@@ -1,27 +1,16 @@
 'use client';
 
+import { useEffect } from 'react';
 import { Button } from '@jostrix/ui';
-import { StatusBanner } from '@/components/dashboard/state-patterns';
 
-export default function DashboardError({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+export default function PageError({ error, reset }: { error: Error; reset: () => void }) {
+  useEffect(() => console.error(error), [error]);
+
   return (
-    <div className="space-y-6 px-4 py-6 lg:px-0">
-      <StatusBanner
-        tone="danger"
-        title="The dashboard hit an unexpected error"
-        description={error.message || 'Try reloading this view. If the problem continues, check the API service logs.'}
-        action={
-          <Button variant="secondary" onClick={reset}>
-            Reload view
-          </Button>
-        }
-      />
-    </div>
+    <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-6 px-6">
+      <div className="kicker">JoStrix</div>
+      <h1 className="text-2xl font-semibold text-ink">This page stopped working</h1>
+      <Button onClick={reset}>Try again</Button>
+    </main>
   );
 }

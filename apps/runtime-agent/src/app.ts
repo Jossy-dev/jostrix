@@ -1,251 +1,130 @@
-import { access } from 'node:fs/promises';
-import Fastify from 'fastify';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import helmet from '@fastify/helmet';
 import sensible from '@fastify/sensible';
-import { z } from 'zod';
-import type {
-  ExecuteRedisCommandInput,
-  HealthCheckInput,
-  ProvisionDatabaseInput,
-  RotateCredentialsInput,
-} from '@jostrix/runtime';
+import { RuntimeError } from '@jostrix/runtime';
+import Fastify, { type FastifyError } from 'fastify';
+import { z, ZodError } from 'zod';
 import { env } from './env.js';
 import { logger } from './lib/logger.js';
-import { provider } from './lib/provider.js';
+import { dockerProvider, provider } from './lib/provider.js';
 
-const execFileAsync = promisify(execFile);
+/** Ids end up in container and volume names, so only the characters that ids use are allowed. */
+const databaseIdSchema = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
+const paramsSchema = z.object({ databaseId: databaseIdSchema });
+const memorySchema = z.number().int().min(16).max(65_536);
+const passwordSchema = z.string().min(16).max(256);
 
-const createDatabaseSchema = z.object({
-  databaseId: z.string().min(1),
-  slug: z.string().min(1),
-  image: z.string().min(1),
-  password: z.string().min(1),
-  network: z.string().min(1),
-  publicHost: z.string().min(1),
-  portRange: z.object({
-    start: z.number().int().positive(),
-    end: z.number().int().positive(),
-  }),
-  tcpEnabled: z.boolean().optional(),
-  tcpBindHost: z.string().optional(),
-  tlsEnabled: z.boolean().optional(),
-  tlsBindHost: z.string().optional(),
-  tlsPortRange: z
-    .object({
-      start: z.number().int().positive(),
-      end: z.number().int().positive(),
-    })
-    .optional(),
-  tlsPemPath: z.string().optional(),
-  tlsGatewayImage: z.string().optional(),
-  gatewayStateDir: z.string().optional(),
+const createSchema = z.object({
+  databaseId: databaseIdSchema,
+  password: passwordSchema,
+  memoryMb: memorySchema,
+});
+const commandSchema = z.object({
+  command: z.string().regex(/^[a-z]{1,32}$/i),
+  args: z.array(z.string()).max(99).default([]),
 });
 
-const rotateCredentialSchema = z.object({
-  databaseId: z.string().min(1),
-  containerName: z.string().min(1).optional(),
-  currentPassword: z.string().min(1),
-  nextPassword: z.string().min(1),
-});
+function tokensMatch(received: unknown, expected: string) {
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return typeof received === 'string' && timingSafeEqual(digest(received), digest(expected));
+}
 
-const executeCommandSchema = z.object({
-  databaseId: z.string().min(1),
-  containerName: z.string().min(1).optional(),
-  password: z.string().min(1),
-  command: z.string().min(1),
-  args: z.array(z.string()).default([]),
-});
-
-const healthCheckSchema = z.object({
-  databaseId: z.string().min(1),
-  containerName: z.string().min(1).optional(),
-  password: z.string().min(1),
-});
-
+/** Private HTTP API in front of Docker. It must never be reachable from the internet. */
 export async function buildApp() {
-  const app = Fastify({
-    loggerInstance: logger,
-  });
+  const app = Fastify({ loggerInstance: logger });
 
-  await app.register(helmet, {
-    contentSecurityPolicy: false,
-  });
+  await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(sensible);
 
-  async function checkRuntimeHostReadiness() {
-    if (env.RUNTIME_HOST_PROVIDER !== 'docker') {
-      return {
-        ready: true,
-        runtimeHostProvider: env.RUNTIME_HOST_PROVIDER,
-        skipped: true,
-      };
-    }
-
-    const startedAt = performance.now();
-
-    try {
-      await execFileAsync(env.DOCKER_BINARY, ['network', 'inspect', env.DOCKER_NETWORK]);
-
-      if (env.REDIS_TLS_ENABLED && env.REDIS_TLS_PEM_PATH) {
-        await access(env.REDIS_TLS_PEM_PATH);
-      }
-
-      return {
-        ready: true,
-        runtimeHostProvider: env.RUNTIME_HOST_PROVIDER,
-        dockerNetwork: env.DOCKER_NETWORK,
-        redisTcpEnabled: env.REDIS_TCP_ENABLED,
-        redisTlsEnabled: env.REDIS_TLS_ENABLED,
-        durationMs: Number((performance.now() - startedAt).toFixed(2)),
-      };
-    } catch (error) {
-      return {
-        ready: false,
-        runtimeHostProvider: env.RUNTIME_HOST_PROVIDER,
-        dockerNetwork: env.DOCKER_NETWORK,
-        durationMs: Number((performance.now() - startedAt).toFixed(2)),
-        error: error instanceof Error ? error.message : 'Unknown Docker readiness error',
-      };
-    }
-  }
-
-  function withOptionalContainerName<T extends { databaseId: string; password: string }>(
-    input: T,
-    containerName?: string,
-  ) {
-    return {
-      ...input,
-      ...(containerName ? { containerName } : {}),
-    };
-  }
-
-  function withOptionalRotateContainerName(
-    input: { databaseId: string; currentPassword: string; nextPassword: string },
-    containerName?: string,
-  ) {
-    return {
-      ...input,
-      ...(containerName ? { containerName } : {}),
-    };
-  }
-
-  app.addHook('preHandler', async (request) => {
-    if (!request.url.startsWith('/v1/')) {
-      return;
-    }
-
-    const token = request.headers['x-runtime-agent-token'];
-    if (token !== env.RUNTIME_AGENT_TOKEN) {
+  app.addHook('onRequest', async (request) => {
+    const isProbe = request.url === '/health' || request.url === '/ready';
+    if (!isProbe && !tokensMatch(request.headers['x-runtime-agent-token'], env.RUNTIME_AGENT_TOKEN)) {
       throw app.httpErrors.unauthorized('Invalid runtime-agent token.');
     }
   });
 
-  app.get('/health', async () => ({
-    ok: true,
-    service: 'jostrix-runtime-agent',
-    runtimeHostProvider: env.RUNTIME_HOST_PROVIDER,
-    timestamp: new Date().toISOString(),
-  }));
+  app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (error instanceof ZodError) {
+      return reply.status(400).send({ message: error.issues[0]?.message ?? 'Invalid request.' });
+    }
 
-  app.get('/ready', async (_request, reply) => {
-    const readiness = await checkRuntimeHostReadiness();
-
-    return reply.status(readiness.ready ? 200 : 503).send({
-      ...readiness,
-      service: 'jostrix-runtime-agent',
-      timestamp: new Date().toISOString(),
+    const statusCode = error.statusCode ?? 500;
+    if (statusCode >= 500) {
+      request.log.error({ err: error }, 'Request failed');
+    }
+    return reply.status(statusCode).send({
+      code: error instanceof RuntimeError ? error.code : undefined,
+      message:
+        error instanceof RuntimeError || statusCode < 500
+          ? error.message
+          : 'The runtime host could not complete the request.',
     });
   });
 
-  app.post('/v1/databases', async (request) => {
-    const input = createDatabaseSchema.parse(request.body) as ProvisionDatabaseInput;
-    return provider.createDatabase(input);
+  app.get('/health', () => ({ ok: true, service: 'jostrix-runtime-agent' }));
+
+  app.get('/ready', async (request, reply) => {
+    try {
+      await dockerProvider?.checkReadiness();
+      return { ready: true, runtimeHostProvider: env.RUNTIME_HOST_PROVIDER };
+    } catch (error) {
+      request.log.warn({ err: error }, 'Docker is not ready');
+      return reply.status(503).send({ ready: false, runtimeHostProvider: env.RUNTIME_HOST_PROVIDER });
+    }
   });
 
+  app.post('/v1/databases', (request) => provider.createDatabase(createSchema.parse(request.body)));
+
   app.delete('/v1/databases/:databaseId', async (request, reply) => {
-    const params = z.object({ databaseId: z.string().min(1) }).parse(request.params);
-    await provider.deleteDatabase(params.databaseId);
+    const { databaseId } = paramsSchema.parse(request.params);
+    await provider.deleteDatabase(databaseId);
     return reply.code(204).send();
   });
 
-  app.get('/v1/databases/:databaseId/status', async (request) => {
-    const params = z.object({ databaseId: z.string().min(1) }).parse(request.params);
-    return {
-      status: await provider.getStatus(params.databaseId),
-    };
+  app.put('/v1/databases/:databaseId/password', async (request, reply) => {
+    const { databaseId } = paramsSchema.parse(request.params);
+    const { password } = z.object({ password: passwordSchema }).parse(request.body);
+    await provider.rotatePassword(databaseId, password);
+    return reply.code(204).send();
   });
 
-  app.post('/v1/databases/:databaseId/rotate-credentials', async (request) => {
-    const params = z.object({ databaseId: z.string().min(1) }).parse(request.params);
-    const body = rotateCredentialSchema.partial({ databaseId: true }).parse(request.body) as Omit<
-      RotateCredentialsInput,
-      'databaseId'
-    >;
-    return provider.rotateCredentials(
-      withOptionalRotateContainerName(
-        {
-          databaseId: params.databaseId,
-          currentPassword: body.currentPassword,
-          nextPassword: body.nextPassword,
-        },
-        body.containerName,
-      ),
-    );
+  app.put('/v1/databases/:databaseId/access', async (request, reply) => {
+    const { databaseId } = paramsSchema.parse(request.params);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
+    await provider.setAccess(databaseId, enabled);
+    return reply.code(204).send();
   });
 
-  app.post('/v1/databases/:databaseId/commands', async (request) => {
-    const params = z.object({ databaseId: z.string().min(1) }).parse(request.params);
-    const body = executeCommandSchema.partial({ databaseId: true }).parse(request.body) as Omit<
-      ExecuteRedisCommandInput,
-      'databaseId'
-    >;
-
-    return provider.executeCommand(
-      withOptionalContainerName(
-        {
-          databaseId: params.databaseId,
-          password: body.password,
-          command: body.command,
-          args: body.args,
-        },
-        body.containerName,
-      ),
-    );
+  app.put('/v1/databases/:databaseId/size', async (request, reply) => {
+    const { databaseId } = paramsSchema.parse(request.params);
+    const { memoryMb } = z.object({ memoryMb: memorySchema }).parse(request.body);
+    await provider.resizeDatabase(databaseId, memoryMb);
+    return reply.code(204).send();
   });
 
-  app.post('/v1/databases/:databaseId/health-check', async (request) => {
-    const params = z.object({ databaseId: z.string().min(1) }).parse(request.params);
-    const body = healthCheckSchema.partial({ databaseId: true }).parse(request.body) as Omit<
-      HealthCheckInput,
-      'databaseId'
-    >;
-
-    return provider.checkHealth(
-      withOptionalContainerName(
-        {
-          databaseId: params.databaseId,
-          password: body.password,
-        },
-        body.containerName,
-      ),
-    );
+  app.post('/v1/databases/:databaseId/commands', (request) => {
+    const { databaseId } = paramsSchema.parse(request.params);
+    return provider.executeCommand({ databaseId, ...commandSchema.parse(request.body) });
   });
 
-  app.post('/v1/databases/:databaseId/snapshot', async (request) => {
-    const params = z.object({ databaseId: z.string().min(1) }).parse(request.params);
-    return provider.snapshot(params.databaseId);
-  });
+  app.get('/v1/databases/:databaseId/health', (request) =>
+    provider.checkHealth(paramsSchema.parse(request.params).databaseId),
+  );
 
-  app.setErrorHandler((error, _request, reply) => {
-    app.log.error(error);
-    const normalized = error as Error & { statusCode?: number };
-    reply.status(normalized.statusCode ?? 500).send({
-      error: normalized.name,
-      message: normalized.message,
-    });
-  });
+  app.get('/v1/databases/:databaseId/status', async (request) => ({
+    status: await provider.getStatus(paramsSchema.parse(request.params).databaseId),
+  }));
+
+  app.get('/v1/databases/:databaseId/stats', (request) =>
+    provider.getStats(paramsSchema.parse(request.params).databaseId),
+  );
+
+  /** Called by the certificate renewal job on the host. */
+  app.post('/v1/certificates/reload', async () =>
+    dockerProvider ? dockerProvider.reloadCertificates() : { reloaded: 0, failed: 0 },
+  );
+
+  app.addHook('onClose', () => dockerProvider?.close());
 
   return app;
 }

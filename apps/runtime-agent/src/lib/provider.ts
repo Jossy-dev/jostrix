@@ -1,14 +1,20 @@
 import { DockerProvisioningProvider, MockProvisioningProvider } from '@jostrix/runtime';
 import { env } from '../env.js';
 
-export const provider =
+export const dockerProvider =
   env.RUNTIME_HOST_PROVIDER === 'docker'
     ? new DockerProvisioningProvider({
         dockerBinary: env.DOCKER_BINARY,
-        runtimeImage: env.DOCKER_RUNTIME_IMAGE,
-        tlsGatewayImage: env.DOCKER_TLS_PROXY_IMAGE,
-        runtimeStateDir: env.RUNTIME_STATE_DIR,
-        defaultTcpBindHost: env.REDIS_TCP_BIND_HOST,
-        defaultTlsBindHost: env.REDIS_TLS_BIND_HOST,
+        image: env.DOCKER_RUNTIME_IMAGE,
+        network: env.DOCKER_NETWORK,
+        cgroupParent: env.DOCKER_CGROUP_PARENT,
+        connectVia: env.DOCKER_CONNECT_VIA,
+        adminSecret: env.RUNTIME_ADMIN_SECRET,
+        publicHost: env.DATABASE_PUBLIC_HOST,
+        bindHost: env.REDIS_BIND_HOST,
+        portRange: { start: env.REDIS_PORT_START, end: env.REDIS_PORT_END },
+        tlsCertDir: env.REDIS_TLS_ENABLED ? env.REDIS_TLS_CERT_DIR : undefined,
       })
-    : new MockProvisioningProvider();
+    : null;
+
+export const provider = dockerProvider ?? new MockProvisioningProvider();
