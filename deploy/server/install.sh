@@ -47,7 +47,8 @@ write_configuration() {
   [ -f "$root/config.env" ] || fail "This server has no settings yet. Run npm run deploy once first."
   install -m 0644 "$release/compose.yml" "$root/compose.yml"
   install -m 0755 "$release/server/sync-certificate.sh" "$release/server/backup.sh" \
-    "$release/server/database-backup.sh" "$release/server/pull-release.sh" "$root/"
+    "$release/server/database-backup.sh" "$release/server/pull-release.sh" \
+    "$release/server/supabase-awake.sh" "$root/"
   install -m 0644 "$release/server/github_known_hosts" "$root/github_known_hosts"
   install -m 0755 "$release/server/jostrix" /usr/local/bin/jostrix
 
@@ -143,7 +144,7 @@ start_services() {
     "http://127.0.0.1:4711/ready" || fail "The API is running but not ready. See: jostrix logs api"
 
   systemctl enable --now --quiet jostrix-backup.timer jostrix-database-backup.timer \
-    jostrix-certificate.timer jostrix-release.timer
+    jostrix-certificate.timer jostrix-release.timer jostrix-supabase-awake.timer
 }
 
 remove_old_images() {

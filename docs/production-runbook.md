@@ -28,6 +28,12 @@ Some mail providers open links to scan them, which uses up Supabase's default on
 - Reset password: `{{ .SiteURL }}/reset-password?token_hash={{ .TokenHash }}&type=recovery`
 - Confirm signup: `{{ .SiteURL }}/verify-email?token_hash={{ .TokenHash }}&type=email`
 
+### Keeping a free project active
+
+Supabase [pauses free projects](https://supabase.com/docs/guides/platform/free-project-pausing) that get too few database requests in a week, and nobody can sign in while the project is paused. `jostrix-supabase-awake.timer` therefore runs one small query every two hours. Check it with `journalctl -u jostrix-supabase-awake`.
+
+Supabase does not publish the exact limit, and only a paid plan rules a pause out. It emails the project owner about a week before a pause. To restart a paused project, open it in the Supabase dashboard and choose **Resume project**.
+
 ## Deploy
 
 ```bash

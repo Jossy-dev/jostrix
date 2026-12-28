@@ -1,0 +1,10 @@
+[Unit]
+Description=Query Supabase every two hours, so that it does not pause the project
+
+[Timer]
+OnCalendar=0/2:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep the Supabase project of JoStrix active
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/jostrix/supabase-awake.sh
