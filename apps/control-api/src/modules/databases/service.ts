@@ -1,4 +1,4 @@
-import { resolvePlan } from '@jostrix/config';
+import { databaseMemoryFor, resolvePlan, type PlanPolicy } from '@jostrix/config';
 import { DatabaseStatus, encryptSecret, prisma, type Prisma } from '@jostrix/db';
 import { createSecret, sha256 } from '@jostrix/runtime';
 import { env } from '../../env.js';
@@ -66,13 +66,14 @@ export function buildCredentialsResponse(
   };
 }
 
-async function reserveHost(tx: Prisma.TransactionClient, regionId: string, memoryMb: number) {
+async function reserveHost(tx: Prisma.TransactionClient, regionId: string, plan: PlanPolicy) {
   const hosts = await tx.deploymentHost.findMany({
     where: { regionId, isActive: true },
     orderBy: { createdAt: 'asc' },
   });
 
   for (const host of hosts) {
+    const memoryMb = databaseMemoryFor(plan, host.capacityMb);
     // Locking the host makes concurrent requests queue up, so capacity cannot be oversold.
     await tx.$queryRaw`SELECT id FROM "DeploymentHost" WHERE id = ${host.id} FOR UPDATE`;
     const { _sum } = await tx.database.aggregate({
@@ -80,7 +81,7 @@ async function reserveHost(tx: Prisma.TransactionClient, regionId: string, memor
       _sum: { memoryMb: true },
     });
     if ((_sum.memoryMb ?? 0) + memoryMb <= host.capacityMb) {
-      return host;
+      return { host, memoryMb };
     }
   }
 
@@ -124,7 +125,7 @@ export async function createDatabase(input: {
   });
 
   const { database, taskId } = await prisma.$transaction(async (tx) => {
-    const host = await reserveHost(tx, region.id, plan.databaseMemoryMb);
+    const { host, memoryMb } = await reserveHost(tx, region.id, plan);
     const activeDatabases = await tx.database.count({
       where: {
         organizationId: input.organizationId,
@@ -147,7 +148,7 @@ export async function createDatabase(input: {
         regionId: region.id,
         hostId: host.id,
         planKey: plan.key,
-        memoryMb: plan.databaseMemoryMb,
+        memoryMb,
         name: input.name,
         slug,
         engine: input.engine,

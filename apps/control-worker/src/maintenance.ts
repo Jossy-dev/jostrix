@@ -1,5 +1,5 @@
 import type { Queue } from 'bullmq';
-import { isOverQuota, resolvePlan, usagePeriodStart } from '@jostrix/config';
+import { databaseMemoryFor, isOverQuota, resolvePlan, usagePeriodStart } from '@jostrix/config';
 import { prisma } from '@jostrix/db';
 import { provisioningJobOptions, type ProvisioningJobPayload } from '@jostrix/runtime';
 import { transitionDatabase } from './events.js';
@@ -75,6 +75,7 @@ export async function enforcePlans(now = new Date()) {
       databases: {
         // Deleted databases still count, otherwise deleting one would restore the allowance.
         where: { OR: [{ deletedAt: null }, { usagePeriodStart: { gte: usagePeriodStart(now) } }] },
+        include: { host: { select: { capacityMb: true } } },
       },
     },
   });
@@ -120,15 +121,16 @@ export async function enforcePlans(now = new Date()) {
       }
 
       const isRunning = database.status === 'READY' || database.status === 'PAUSED';
-      const needsResize = database.memoryMb !== plan.databaseMemoryMb;
+      const memoryMb = database.host ? databaseMemoryFor(plan, database.host.capacityMb) : database.memoryMb;
+      const needsResize = database.memoryMb !== memoryMb;
       if (isRunning && (needsResize || database.planKey !== plan.key)) {
         await attempt(database.id, 'apply-plan', async () => {
           if (needsResize) {
-            await provider.resizeDatabase(database.id, plan.databaseMemoryMb);
+            await provider.resizeDatabase(database.id, memoryMb);
           }
           await prisma.database.update({
             where: { id: database.id },
-            data: { planKey: plan.key, memoryMb: plan.databaseMemoryMb },
+            data: { planKey: plan.key, memoryMb },
           });
         });
       }

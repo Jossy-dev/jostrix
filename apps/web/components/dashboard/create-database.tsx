@@ -4,7 +4,7 @@ import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { createDatabase, createProject } from '@/lib/databases';
+import { createDatabase, createProject, deleteProject } from '@/lib/databases';
 import { useCan, useProjects } from '@/lib/queries';
 import { Dialog } from './dialog';
 import { NameForm } from './name-form';
@@ -50,10 +50,15 @@ export function CreateDatabaseForm({
       router.push(`/app/databases/${database.id}`);
     } catch (error) {
       if (createdProjectId) {
-        // The project exists now, so asking again here would create it twice.
-        toast.error(`The project was created, but not its database. ${error instanceof Error ? error.message : ''}`);
-        router.push(`/app/projects/${createdProjectId}`);
-        return;
+        // Undo the project, so that trying again does not create it twice. The API refuses this if the
+        // database does exist and only its response was lost.
+        try {
+          await deleteProject(createdProjectId);
+        } catch {
+          toast.error(`The project was created, but not its database. ${error instanceof Error ? error.message : ''}`);
+          router.push(`/app/projects/${createdProjectId}`);
+          return;
+        }
       }
       throw error;
     } finally {

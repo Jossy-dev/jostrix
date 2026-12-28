@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateUsageInvoice, isOverQuota, planCatalog, usagePeriodStart } from './pricing.js';
+import { databaseMemoryFor, estimateUsageInvoice, isOverQuota, planCatalog, usagePeriodStart } from './pricing.js';
 
 describe('pricing', () => {
   it('returns no overage for fixed plans within quota', () => {
@@ -19,6 +19,14 @@ describe('pricing', () => {
     expect(isOverQuota(free, { commands: free.monthlyCommands, bandwidthMb: 0 })).toBe(true);
     expect(isOverQuota(free, { commands: 0, bandwidthMb: free.monthlyBandwidthMb })).toBe(true);
     expect(isOverQuota(usage, { commands: usage.monthlyCommands * 2, bandwidthMb: 0 })).toBe(false);
+  });
+
+  it('never sizes a database beyond half of its server', () => {
+    for (const plan of Object.values(planCatalog)) {
+      expect(databaseMemoryFor(plan, 512)).toBeLessThanOrEqual(256);
+      expect(databaseMemoryFor(plan, 16_384)).toBe(plan.databaseMemoryMb);
+    }
+    expect(databaseMemoryFor(planCatalog.free, 512)).toBe(planCatalog.free.databaseMemoryMb);
   });
 
   it('starts usage periods on the first of the month in UTC', () => {

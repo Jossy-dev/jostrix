@@ -5,28 +5,30 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(),
   createLog: vi.fn(),
   setAccess: vi.fn(),
+  resizeDatabase: vi.fn(),
+  update: vi.fn(),
 }));
 
 vi.mock('@jostrix/db', () => {
   const tx = {
     organization: { findMany: mocks.findOrganizations },
-    database: { updateMany: mocks.updateMany },
+    database: { updateMany: mocks.updateMany, update: mocks.update },
     auditLog: { create: mocks.createLog },
   };
   return {
     prisma: { ...tx, $transaction: (run: (client: typeof tx) => unknown) => run(tx) },
   };
 });
-vi.mock('./provider.js', () => ({ provider: { setAccess: mocks.setAccess } }));
+vi.mock('./provider.js', () => ({ provider: { setAccess: mocks.setAccess, resizeDatabase: mocks.resizeDatabase } }));
 vi.mock('./metering.js', () => ({ sampleUsage: vi.fn() }));
 vi.mock('./logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
 
 const { enforcePlans } = await import('./maintenance.js');
 
-function workspaceWith(values: Record<string, unknown>) {
+function workspaceWith(values: Record<string, unknown>, planKey = 'free') {
   mocks.findOrganizations.mockResolvedValue([
     {
-      billingAccount: { planKey: 'free' },
+      billingAccount: { planKey },
       databases: [
         {
           id: 'db_1',
@@ -35,6 +37,8 @@ function workspaceWith(values: Record<string, unknown>) {
           memoryMb: 64,
           bandwidthUsageMb: 0,
           deletedAt: null,
+          commandCountMonth: 0,
+          host: { capacityMb: 512 },
           ...values,
         },
       ],
@@ -67,6 +71,22 @@ describe('enforcePlans', () => {
     expect(mocks.createLog.mock.calls[0]?.[0]).toMatchObject({
       data: { action: 'system.database_resumed' },
     });
+  });
+
+  it('grows a database after an upgrade only as far as its server allows', async () => {
+    workspaceWith({ status: 'READY' }, 'enterprise');
+    await enforcePlans();
+    expect(mocks.resizeDatabase).toHaveBeenCalledWith('db_1', 256);
+    expect(mocks.update).toHaveBeenCalledWith({
+      where: { id: 'db_1' },
+      data: { planKey: 'enterprise', memoryMb: 256 },
+    });
+  });
+
+  it('leaves a database alone that already has the size its server allows', async () => {
+    workspaceWith({ status: 'READY', planKey: 'enterprise', memoryMb: 256 }, 'enterprise');
+    await enforcePlans();
+    expect(mocks.resizeDatabase).not.toHaveBeenCalled();
   });
 
   it('logs nothing when another change got there first', async () => {

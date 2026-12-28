@@ -7,7 +7,7 @@ export interface PlanPolicy {
   monthlyPriceUsd: number;
   /** Total storage included across the workspace. */
   storageMb: number;
-  /** Memory limit applied to each individual database. */
+  /** Memory limit of each database, on a server that is large enough. See `databaseMemoryFor`. */
   databaseMemoryMb: number;
   monthlyCommands: number;
   monthlyBandwidthMb: number;
@@ -81,6 +81,14 @@ export const planCatalog: Record<PlanKey, PlanPolicy> = {
 
 export function resolvePlan(planKey: string | null | undefined): PlanPolicy {
   return planCatalog[planKey as PlanKey] ?? planCatalog.free;
+}
+
+/**
+ * Memory a database gets on a server with this capacity. One database may take at most half of it, so
+ * a plan made for larger servers still works on a small one instead of being refused as full.
+ */
+export function databaseMemoryFor(plan: PlanPolicy, hostCapacityMb: number) {
+  return Math.min(plan.databaseMemoryMb, Math.floor(hostCapacityMb / 2));
 }
 
 /** Plans with overage pricing are billed for extra commands instead of being cut off. */

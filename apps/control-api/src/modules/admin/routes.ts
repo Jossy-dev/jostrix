@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { planCatalog, resolvePlan, usagePeriodStart, type PlanKey } from '@jostrix/config';
+import { databaseMemoryFor, planCatalog, resolvePlan, usagePeriodStart, type PlanKey } from '@jostrix/config';
 import { DatabaseStatus, prisma } from '@jostrix/db';
 import { env } from '../../env.js';
 import { auditRequest } from '../../lib/audit.js';
@@ -149,9 +149,10 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
           continue;
         }
         const allocated = host.databases.reduce((sum, database) => sum + database.memoryMb, 0);
+        const memoryMb = databaseMemoryFor(plan, host.capacityMb);
         const growth = databases
           .filter((database) => database.hostId === host.id)
-          .reduce((sum, database) => sum + plan.databaseMemoryMb - database.memoryMb, 0);
+          .reduce((sum, database) => sum + memoryMb - database.memoryMb, 0);
         if (growth > 0 && allocated + growth > host.capacityMb) {
           throw app.httpErrors.conflict(
             `${host.name} has ${host.capacityMb - allocated} MB free, but this change needs ${growth} MB.`,

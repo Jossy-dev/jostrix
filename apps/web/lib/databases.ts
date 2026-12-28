@@ -24,6 +24,10 @@ export async function createProject(name: string) {
   return project;
 }
 
+export async function deleteProject(id: string) {
+  await apiRequest(`/projects/${id}`, { method: 'DELETE' });
+}
+
 export type StatusTone = 'success' | 'warning' | 'danger' | 'neutral';
 
 export function describeDatabaseStatus({
